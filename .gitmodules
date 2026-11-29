@@ -1,3 +1,9 @@
 [submodule "src/3rd party/optick-git"]
 	path = src/3rd party/optick-git
 	url = https://github.com/bombomby/optick.git
+[submodule "sdk/NRD"]
+	path = sdk/NRD
+	url = https://github.com/NVIDIA-RTX/NRD
+[submodule "sdk/SHARC"]
+	path = sdk/SHARC
+	url = https://github.com/NVIDIA-RTX/SHARC
