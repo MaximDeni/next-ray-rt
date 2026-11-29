@@ -94,6 +94,7 @@ enum class ECoreParams : u8
 	savescreenshots,
 	lua_studio,
 	clear_cs_constants,
+	pix, // RTX: load PIX's GPU capturer at startup, so pixtool/PIX can attach to a game started through MO2
 
     //.peak volumetrics
     volumetric1,

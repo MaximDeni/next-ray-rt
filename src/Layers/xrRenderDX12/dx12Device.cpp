@@ -829,8 +829,45 @@ bool Device::Impl::UploadStaging(Resource* dst, Resource* src)
 //===================================================================================================================
 // Device
 
+// RTX: -pix loads WinPixGpuCapturer.dll from the newest PIX install before the first D3D12 call, as PIX requires;
+// PIX (or pixtool attach <pid>) can then take GPU captures of a game started through Mod Organizer.
+static void LoadPixGpuCapturer()
+{
+	if (GetModuleHandleW(L"WinPixGpuCapturer.dll"))
+		return;
+	wchar_t pf[MAX_PATH] = {};
+	if (!GetEnvironmentVariableW(L"ProgramFiles", pf, MAX_PATH))
+		return;
+	std::wstring root = std::wstring(pf) + L"\\Microsoft PIX\\";
+	std::wstring best;
+	WIN32_FIND_DATAW fd;
+	HANDLE h = FindFirstFileW((root + L"*").c_str(), &fd);
+	if (h != INVALID_HANDLE_VALUE)
+	{
+		do
+		{
+			// Version folders (e.g. 2611.19): the greatest name is the newest
+			if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.' && best < fd.cFileName)
+				best = fd.cFileName;
+		} while (FindNextFileW(h, &fd));
+		FindClose(h);
+	}
+	if (best.empty())
+	{
+		Msg("! PIX: no install found under %S", root.c_str());
+		return;
+	}
+	const std::wstring dll = root + best + L"\\WinPixGpuCapturer.dll";
+	if (LoadLibraryW(dll.c_str()))
+		Msg("* PIX: GPU capturer loaded (%S)", dll.c_str());
+	else
+		Msg("! PIX: can't load %S (error %u)", dll.c_str(), GetLastError());
+}
+
 Device* Device::Create(IDXGIAdapter1* adapter, bool debug_layer)
 {
+	if (Core.ParamsData.test(ECoreParams::pix))
+		LoadPixGpuCapturer();
 	if (debug_layer)
 	{
 		ID3D12Debug* debug = nullptr;
@@ -885,6 +922,27 @@ Device* Device::Create(IDXGIAdapter1* adapter, bool debug_layer)
 			filter.DenyList.pIDList = hide;
 			info->AddStorageFilterEntries(&filter);
 			info->Release();
+		}
+		// RTX: the debug layer's warnings and errors in the game's log (each message id 3 times), not only in a
+		// debugger. #679 (a pixel shader writes a target the pipeline doesn't bind) is the renderer's normal use
+		ID3D12InfoQueue1* info1 = nullptr;
+		if (SUCCEEDED(d3d->QueryInterface(IID_PPV_ARGS(&info1))))
+		{
+			DWORD cookie = 0;
+			info1->RegisterMessageCallback(
+			    [](D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR text, void*) {
+				    static volatile LONG counts[4096] = {};
+				    if (severity > D3D12_MESSAGE_SEVERITY_WARNING || id == D3D12_MESSAGE_ID_CREATEGRAPHICSPIPELINESTATE_RENDERTARGETVIEW_NOT_SET)
+					    return;
+				    const LONG n = InterlockedIncrement(&counts[UINT(id) & 4095]);
+				    if (n > 3)
+					    return;
+				    Msg("! D3D12 %s #%d%s: %s", severity == D3D12_MESSAGE_SEVERITY_WARNING ? "warning" : "ERROR", int(id),
+				        n == 3 ? " (last time logged)" : "", text);
+			    },
+			    D3D12_MESSAGE_CALLBACK_FLAG_NONE, nullptr, &cookie);
+			info1->Release();
+			Msg("* D3D12: debug layer messages go to the log");
 		}
 	}
 

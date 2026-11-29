@@ -753,6 +753,164 @@ public:
 		HW.pContext->StartStats(clampr(seconds, 1.f, 120.f));
 	}
 };
+// RTX (r4_rtx.cpp): rt_enable, rt_debug_view, rt_trees, rt_dyn, rt_rebuild, rt_reload_shaders, rt_stats
+extern int ps_rtx_enable;
+extern int ps_rtx_debug_view;
+extern int ps_rtx_trees;
+extern int ps_rtx_dyn;
+extern float ps_rtx_dyn_radius;
+extern int ps_rtx_skin;
+extern float ps_rtx_skin_radius;
+extern int ps_rtx_skin_max;
+extern int ps_rtx_grass;
+extern float ps_rtx_grass_radius;
+extern int ps_rtx_grass_max;
+extern int ps_rtx_wind;
+extern float ps_rtx_wind_trees_radius;
+extern int ps_rtx_wind_trees_max;
+extern int ps_rtx_sun;
+extern int ps_rtx_sun_soft;
+extern int ps_rtx_sun_denoiser;
+extern int ps_rtx_lights;
+extern int ps_rtx_lights_soft;
+extern float ps_rtx_light_radius;
+extern float ps_rtx_light_exclude;
+extern float ps_rtx_light_exclude_player;
+extern float ps_rtx_light_player_eye;
+extern int ps_rtx_lights_hist;
+extern float ps_rtx_sun_angle;
+extern Fvector3 ps_rtx_sun_bias;
+extern int ps_rtx_fast_geom;
+extern int ps_rtx_gi;
+extern int ps_rtx_gi_probes;
+extern float ps_rtx_gi_spacing;
+extern int ps_rtx_gi_probes_per_frame;
+extern int ps_rtx_gi_rays;
+extern float ps_rtx_gi_hysteresis;
+extern float ps_rtx_gi_intensity;
+extern float ps_rtx_gi_ambient;
+extern int ps_rtx_gi_brdf;
+extern int ps_rtx_gi_ambient_only;
+extern int ps_rtx_gi_lights;
+extern float ps_rtx_gi_hemi;
+extern float ps_rtx_gi_flora;
+extern int ps_rtx_gi_pixel;
+extern int ps_rtx_gi_pixel_half;
+extern int ps_rtx_gi_pixel_rays;
+extern float ps_rtx_sharc_scale;
+extern int ps_rtx_sharc_bounces;
+extern int ps_rtx_gi_pixel_denoiser;
+extern int ps_rtx_gi_pixel_grass;
+extern int ps_rtx_gi_pixel_gbuf;
+extern int ps_rtx_sharc_update_opaque;
+extern int ps_rtx_sharc_capacity_log2;
+extern int ps_rtx_gi_probes_per_frame_px;
+extern int ps_rtx_gi_lights_max;
+extern int ps_rtx_gi_lights_player;
+extern int ps_rtx_refl;
+extern int ps_rtx_refl_half;
+extern float ps_rtx_refl_max_roughness;
+extern float ps_rtx_refl_smooth;
+extern float ps_rtx_refl_metal;
+extern float ps_rtx_refl_intensity;
+extern float ps_rtx_refl_weapon_smooth;
+extern float ps_rtx_refl_weapon_metal;
+extern float ps_rtx_refl_weapon;
+extern int ps_rtx_refl_debug;
+extern int ps_rtx_refl_water;
+extern int ps_rtx_refl_water_half;
+extern float ps_rtx_refl_water_intensity;
+extern float ps_rtx_refl_water_distort;
+extern float ps_rtx_refl_water_soft;
+extern int ps_rtx_ao;
+extern int ps_rtx_ao_half;
+extern int ps_rtx_ao_rays;
+extern float ps_rtx_ao_radius;
+extern float ps_rtx_ao_intensity;
+namespace rtx
+{
+void rebuild();
+void reload_shaders();
+void stats();
+}
+// RTX: reflection quality presets; they set rt_refl_half, rt_refl_water_half and rt_refl_max_roughness
+// (each can still be changed after). 0: world + water at half resolution, rays up to roughness 0.4;
+// 1: world at half, water at full, up to 0.6; 2: both at full, up to 0.75 (the defaults)
+static int ps_rtx_refl_quality = 2;
+class CCC_RtxReflQuality : public CCC_Integer
+{
+public:
+	CCC_RtxReflQuality(LPCSTR N) : CCC_Integer(N, &ps_rtx_refl_quality, 0, 2) {}
+	virtual void Execute(LPCSTR args)
+	{
+		CCC_Integer::Execute(args);
+		ps_rtx_refl_half = ps_rtx_refl_quality <= 1 ? 1 : 0;
+		ps_rtx_refl_water_half = ps_rtx_refl_quality == 0 ? 1 : 0;
+		ps_rtx_refl_max_roughness = ps_rtx_refl_quality == 0 ? 0.4f : (ps_rtx_refl_quality == 1 ? 0.6f : 0.75f);
+	}
+	virtual void Save(IWriter*) {} // the values it sets are saved by their own commands
+};
+class CCC_RtxRebuild : public IConsole_Command
+{
+public:
+	CCC_RtxRebuild(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args) { rtx::rebuild(); }
+};
+class CCC_RtxReloadShaders : public IConsole_Command
+{
+public:
+	CCC_RtxReloadShaders(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args) { rtx::reload_shaders(); }
+};
+class CCC_RtxStats : public IConsole_Command
+{
+public:
+	CCC_RtxStats(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args) { rtx::stats(); }
+};
+// RTX: pix_capture [file.wpix] [frames]: PIX GPU capture of the next frame(s) (needs the -pix flag), by default to
+// appdata\pix\capture_<date>_<time>.wpix. Works for a game started through MO2, where pixtool can't launch it.
+class CCC_PixCapture : public IConsole_Command
+{
+public:
+	CCC_PixCapture(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	virtual void Execute(LPCSTR args)
+	{
+		HMODULE pix = GetModuleHandleW(L"WinPixGpuCapturer.dll");
+		typedef HRESULT(WINAPI * CaptureNextFrameFn)(PCWSTR, UINT32);
+		CaptureNextFrameFn capture = pix ? (CaptureNextFrameFn)GetProcAddress(pix, "CaptureNextFrame") : nullptr;
+		if (!capture)
+		{
+			Msg("! pix_capture: PIX GPU capturer not loaded, start the game with -pix");
+			return;
+		}
+		string_path file = {};
+		u32 frames = 1;
+		if (args && args[0])
+		{
+			string_path a = {};
+			u32 n = 1;
+			if (sscanf(args, "%259s %u", a, &n) >= 1)
+			{
+				xr_strcpy(file, a);
+				frames = clampr(n, 1u, 8u);
+			}
+		}
+		if (!file[0])
+		{
+			string_path dir;
+			FS.update_path(dir, "$app_data_root$", "pix\\");
+			CreateDirectoryA(dir, nullptr);
+			SYSTEMTIME t;
+			GetLocalTime(&t);
+			xr_sprintf(file, "%scapture_%04u%02u%02u_%02u%02u%02u.wpix", dir, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+		}
+		wchar_t wfile[MAX_PATH] = {};
+		MultiByteToWideChar(CP_ACP, 0, file, -1, wfile, MAX_PATH);
+		const HRESULT hr = capture(wfile, frames);
+		Msg("%s pix_capture: %u frame(s) to %s (0x%08x)", SUCCEEDED(hr) ? "*" : "!", frames, file, hr);
+	}
+};
 #endif
 
 class CCC_TexStreamStats : public IConsole_Command
@@ -1492,6 +1650,84 @@ void xrRender_initconsole()
 	CMD1(CCC_Dx12DumpRT, "r__dx12_dump_rt");
 	CMD1(CCC_Dx12Trace, "r__dx12_trace");
 	CMD1(CCC_Dx12Stats, "stat_dx12");
+	CMD1(CCC_PixCapture, "pix_capture"); // RTX: PIX GPU capture of the next frame(s), needs -pix
+	CMD4(CCC_Integer, "rt_enable", &ps_rtx_enable, 0, 1); // RTX: ray tracing (DXR 1.1)
+	CMD4(CCC_IntegerNotSaved, "rt_debug_view", &ps_rtx_debug_view, 0, 11); // RTX: debug views (r4_rtx.h, 11: RTAO)
+	CMD4(CCC_Integer, "rt_trees", &ps_rtx_trees, 0, 1); // RTX: trees in the traced scene
+	CMD4(CCC_Integer, "rt_dyn", &ps_rtx_dyn, 0, 1); // RTX: dynamic objects in the traced scene
+	CMD4(CCC_Float, "rt_dyn_radius", &ps_rtx_dyn_radius, 5.f, 300.f); // RTX: dynamic collection radius (m)
+	CMD4(CCC_Integer, "rt_skin", &ps_rtx_skin, 0, 1); // RTX: skinned NPCs/mutants in the traced scene
+	CMD4(CCC_Float, "rt_skin_radius", &ps_rtx_skin_radius, 5.f, 200.f); // RTX: skinned collection radius (m)
+	CMD4(CCC_Integer, "rt_skin_max", &ps_rtx_skin_max, 1, 64); // RTX: max skinned objects per frame
+	CMD4(CCC_Integer, "rt_grass", &ps_rtx_grass, 0, 1); // RTX: grass details in the traced scene
+	CMD4(CCC_Float, "rt_grass_radius", &ps_rtx_grass_radius, 5.f, 100.f); // RTX: grass collection radius (m)
+	CMD4(CCC_Integer, "rt_grass_max", &ps_rtx_grass_max, 0, 60000); // RTX: max grass instances in TLAS
+	CMD4(CCC_Integer, "rt_wind", &ps_rtx_wind, 0, 1); // RTX: wind deformation for near trees and grass
+	CMD4(CCC_Float, "rt_wind_trees_radius", &ps_rtx_wind_trees_radius, 5.f, 200.f); // RTX: deformed trees radius (m)
+	CMD4(CCC_Integer, "rt_wind_trees_max", &ps_rtx_wind_trees_max, 0, 1024); // RTX: max deformed trees per frame
+	CMD1(CCC_RtxRebuild, "rt_rebuild"); // RTX: build the level's scene again
+	CMD1(CCC_RtxStats, "rt_stats"); // RTX: log dynamic scene stats
+	CMD4(CCC_Integer, "rt_sun", &ps_rtx_sun, 0, 1); // RTX: ray traced sun shadows
+	CMD4(CCC_Integer, "rt_sun_soft", &ps_rtx_sun_soft, 0, 1); // RTX: soft sun shadows (penumbra + denoiser)
+	CMD4(CCC_Integer, "rt_sun_denoiser", &ps_rtx_sun_denoiser, 0, 1); // RTX: soft sun shadow denoiser (0 = legacy temporal+spatial, 1 = NVIDIA NRD SIGMA)
+	CMD4(CCC_Float, "rt_sun_angle", &ps_rtx_sun_angle, 0.05f, 10.f); // RTX: angular sun diameter (degrees)
+	CMD4(CCC_Integer, "rt_lights", &ps_rtx_lights, 0, 1); // RTX: ray traced shadows of all shadowed spot and point lights
+	CMD4(CCC_Integer, "rt_lights_soft", &ps_rtx_lights_soft, 0, 1); // RTX: soft shadows of the most important lights (penumbra by size, denoised)
+	CMD4(CCC_Float, "rt_light_radius", &ps_rtx_light_radius, 0.001f, 2.f); // RTX: radius of a light's disc (m); spots x0.5, point lights x0.7 (capped at 0.35 m)
+	CMD4(CCC_Float, "rt_light_player_eye", &ps_rtx_light_player_eye, 0.f, 1.f); // RTX: torch shadows cast from nearer the eye
+	CMD4(CCC_Float, "rt_light_exclude_player", &ps_rtx_light_exclude_player, 0.f, 3.f); // RTX: no shadow hits this close to the player's flashlight (m)
+	CMD4(CCC_Float, "rt_light_exclude", &ps_rtx_light_exclude, 0.f, 1.5f); // RTX: distance around a light excluded from shadow hits (avoids fixture self-shadowing, m)
+	CMD4(CCC_Integer, "rt_lights_hist", &ps_rtx_lights_hist, 0, 8); // RTX: lights with a denoiser history slot (soft shadows)
+	CMD4(CCC_IntegerNotSaved, "rt_fast_geom", &ps_rtx_fast_geom, 0, 1); // RTX: static visuals from fast geometry (rt_rebuild)
+	CMD4(CCC_Integer, "rt_gi", &ps_rtx_gi, 0, 1); // RTX: apply DDGI irradiance in combine_1 instead of hmodel/IL
+	CMD4(CCC_Integer, "rt_gi_probes", &ps_rtx_gi_probes, 0, 1); // RTX: DDGI probe volume update
+	CMD4(CCC_Float, "rt_gi_spacing", &ps_rtx_gi_spacing, 0.75f, 4.0f); // RTX: DDGI cascade 0 spacing (m)
+	CMD4(CCC_Integer, "rt_gi_probes_per_frame", &ps_rtx_gi_probes_per_frame, 64, 1024); // RTX: DDGI probe update budget/frame
+	CMD4(CCC_Integer, "rt_gi_rays", &ps_rtx_gi_rays, 32, 128); // RTX: rays per probe update
+	CMD4(CCC_Float, "rt_gi_hysteresis", &ps_rtx_gi_hysteresis, 0.5f, 0.99f); // RTX: DDGI temporal hysteresis
+	CMD4(CCC_Float, "rt_gi_intensity", &ps_rtx_gi_intensity, 0.f, 3.f); // RTX: DDGI irradiance scale
+	CMD4(CCC_Integer, "rt_gi_brdf", &ps_rtx_gi_brdf, 0, 1); // RTX: 1 = probe light through the ambient BRDF, 0 = legacy replacement of hdiffuse
+	CMD4(CCC_Integer, "rt_gi_pixel", &ps_rtx_gi_pixel, 0, 1); // RTX: per-pixel indirect diffuse with the SHaRC cache
+	CMD4(CCC_Integer, "rt_gi_pixel_half", &ps_rtx_gi_pixel_half, 0, 1);
+	CMD4(CCC_Integer, "rt_gi_pixel_rays", &ps_rtx_gi_pixel_rays, 1, 4);
+	CMD4(CCC_Float, "rt_sharc_scale", &ps_rtx_sharc_scale, 5.f, 500.f);
+	CMD4(CCC_Integer, "rt_sharc_bounces", &ps_rtx_sharc_bounces, 1, 6);
+	CMD4(CCC_Integer, "rt_gi_pixel_gbuf", &ps_rtx_gi_pixel_gbuf, 0, 1); // RTX: G-buffer point instead of a primary ray for every pixel
+	CMD4(CCC_Integer, "rt_gi_pixel_grass", &ps_rtx_gi_pixel_grass, 0, 1); // RTX: grass in the per-pixel GI rays
+	CMD4(CCC_Integer, "rt_gi_pixel_denoiser", &ps_rtx_gi_pixel_denoiser, 0, 1); // RTX: 1 NVIDIA NRD REBLUR, 0 own temporal + spatial filter
+	CMD4(CCC_Integer, "rt_sharc_update_opaque", &ps_rtx_sharc_update_opaque, 0, 1); // RTX: cache update rays ignore alpha (leaves opaque)
+	CMD4(CCC_Integer, "rt_sharc_capacity", &ps_rtx_sharc_capacity_log2, 18, 22); // RTX: cache entries = 2^n (20: 40 MB, 22: 160 MB)
+	CMD4(CCC_Integer, "rt_gi_probes_per_frame_px", &ps_rtx_gi_probes_per_frame_px, 0, 1024); // RTX: DDGI probe updates under rt_gi_pixel 1 (reflection hits only)
+	CMD4(CCC_Float, "rt_gi_flora", &ps_rtx_gi_flora, 0.f, 1.f); // RTX: probe GI share on grass/leaves
+	CMD4(CCC_Float, "rt_gi_hemi", &ps_rtx_gi_hemi, 0.f, 1.f); // RTX: baked sky visibility kept under rt_gi 1 (flora: always full)
+	CMD4(CCC_Integer, "rt_gi_lights", &ps_rtx_gi_lights, 0, 1); // RTX: lamps and fires in the GI and reflection hit shading
+	CMD4(CCC_Integer, "rt_gi_lights_max", &ps_rtx_gi_lights_max, 0, 64);
+	CMD4(CCC_Integer, "rt_gi_lights_player", &ps_rtx_gi_lights_player, 0, 1); // RTX: the player's flashlight in the GI
+	CMD4(CCC_Integer, "rt_gi_ambient_only", &ps_rtx_gi_ambient_only, 0, 3); // RTX debug: show only the ambient (hdiffuse) term
+	CMD4(CCC_Float, "rt_gi_ambient", &ps_rtx_gi_ambient, 0.f, 2.f); // RTX: share of the flat ambient colour kept with rt_gi 1
+	CMD4(CCC_Vector3, "rt_sun_bias", &ps_rtx_sun_bias, Fvector3().set(0.f, 0.f, 10.f), Fvector3().set(1.f, 0.1f, 5000.f)); // RTX: offset x + depth*y, ray length z
+	CMD4(CCC_Integer, "rt_refl", &ps_rtx_refl, 0, 1); // RTX: glossy ray traced reflections (independent of SSS SSR)
+	CMD4(CCC_Integer, "rt_refl_half", &ps_rtx_refl_half, 0, 1); // RTX: trace reflections at half resolution (1) or full (0)
+	CMD4(CCC_Float, "rt_refl_max_roughness", &ps_rtx_refl_max_roughness, 0.05f, 1.0f); // RTX: cost cutoff above which cube fallback is used
+	CMD4(CCC_Float, "rt_refl_smooth", &ps_rtx_refl_smooth, -1.0f, 1.0f); // RTX: world roughness (-1 matte .. 0 GAMMA .. 1 mirror)
+	CMD4(CCC_Float, "rt_refl_metal", &ps_rtx_refl_metal, -1.0f, 1.0f); // RTX: world reflectivity F0 (-1 none .. 0 GAMMA .. 1 mirror)
+	CMD4(CCC_Float, "rt_refl_intensity", &ps_rtx_refl_intensity, 0.0f, 4.0f); // RTX: world reflection multiplier
+	CMD4(CCC_Float, "rt_refl_weapon_smooth", &ps_rtx_refl_weapon_smooth, -1.0f, 1.0f); // RTX: HUD weapon roughness (-1 .. 0 .. 1)
+	CMD4(CCC_Float, "rt_refl_weapon_metal", &ps_rtx_refl_weapon_metal, -1.0f, 1.0f); // RTX: HUD weapon reflectivity F0 (-1 .. 0 .. 1)
+	CMD4(CCC_Float, "rt_refl_weapon", &ps_rtx_refl_weapon, 0.0f, 4.0f); // RTX: HUD weapon reflection multiplier
+	CMD4(CCC_IntegerNotSaved, "rt_refl_debug", &ps_rtx_refl_debug, 0, 4); // RTX: 0 off, 1 rough, 2 energy/weight, 3 F0, 4 raw RT radiance (water: reflection only)
+	CMD4(CCC_Integer, "rt_refl_water", &ps_rtx_refl_water, 0, 1); // RTX: ray traced water reflections in place of the SSS water SSR
+	CMD4(CCC_Integer, "rt_refl_water_half", &ps_rtx_refl_water_half, 0, 1); // RTX: water reflection rays at half resolution
+	CMD4(CCC_Float, "rt_refl_water_intensity", &ps_rtx_refl_water_intensity, 0.0f, 4.0f); // RTX: water reflection weight multiplier (1 = SSS Fresnel)
+	CMD4(CCC_Float, "rt_refl_water_distort", &ps_rtx_refl_water_distort, 0.0f, 4.0f); // RTX: wave offset of the reflection (1 = SSS, 0 = flat mirror)
+	CMD4(CCC_Float, "rt_refl_water_soft", &ps_rtx_refl_water_soft, 0.0f, 1.0f); // RTX: 0 sharp traced reflection .. 1 SSS look (blur + vibrance)
+	CMD1(CCC_RtxReflQuality, "rt_refl_quality"); // RTX: 0 / 1 / 2 reflection quality presets
+	CMD4(CCC_Integer, "rt_ao", &ps_rtx_ao, 0, 1); // RTX: ray traced ambient occlusion (replaces SSFX AO)
+	CMD4(CCC_Integer, "rt_ao_half", &ps_rtx_ao_half, 0, 1); // RTX: trace RTAO at half resolution (1) or full (0)
+	CMD4(CCC_Integer, "rt_ao_rays", &ps_rtx_ao_rays, 1, 4); // RTX: cosine hemisphere rays per pixel
+	CMD4(CCC_Float, "rt_ao_radius", &ps_rtx_ao_radius, 0.2f, 5.0f); // RTX: AO ray length (m)
+	CMD4(CCC_Float, "rt_ao_intensity", &ps_rtx_ao_intensity, 0.0f, 3.0f); // RTX: AO contrast exponent
+	CMD1(CCC_RtxReloadShaders, "rt_reload_shaders"); // RTX: compile bin\rtx\*.hlsl again
 	CMD2(CCC_Dx12Threaded, "r__dx12_threaded", &ps_r__dx12_threaded);
 	CMD4(CCC_Integer, "r__dx12_gpu_pacing", &ps_r__dx12_gpu_pacing, 0, 1);
 	CMD3(CCC_Token, "r4_framegen", &ps_r4_framegen, framegen_token); // off, AMD FSR or Intel XeSS, vid_restart; needs an upscaler on

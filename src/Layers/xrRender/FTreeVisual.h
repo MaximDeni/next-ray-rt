@@ -24,6 +24,7 @@ public:
 	virtual void Load(LPCSTR N, IReader* data, u32 dwFlags);
 	virtual void Copy(dxRender_Visual* pFrom);
 	virtual void Release();
+	const Fmatrix& rtx_xform() const { return xform; } // RTX: the tree's object -> world transform
 
 #ifdef USE_DX11
 	// Tree instancing (r4_tree_instancing, r__dsgraph_render.cpp): trees with the same instance_key draw the same
@@ -70,6 +71,7 @@ private:
 	FSlideWindowItem* pSWI;
 	u32 last_lod;
 public:
+	const FSlideWindowItem* rtx_swi() const { return pSWI; } // RTX: sw[0] is the finest LOD
 	FTreeVisual_PM(void);
 	virtual ~FTreeVisual_PM(void);
 

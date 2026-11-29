@@ -93,7 +93,7 @@ struct Context::Impl : public Context::NativeRecorder
 	// Shader-visible heaps: views (a static range, then one segment per frame in flight) and samplers (tables
 	// cached by content)
 	static const UINT kViewHeapSize = 500000;
-	static const UINT kStaticViews = 1024;
+	static const UINT kStaticViews = 8192;
 	ID3D12DescriptorHeap* view_heap = nullptr;
 	UINT view_inc = 0;
 	D3D12_CPU_DESCRIPTOR_HANDLE view_cpu0 = {};
@@ -1248,6 +1248,10 @@ struct Context::Impl : public Context::NativeRecorder
 		if (rtv)
 			*rtv = device->CurrentBackBufferRTV();
 		return device->CurrentBackBuffer();
+	}
+	bool AllocTempViews(UINT count, D3D12_CPU_DESCRIPTOR_HANDLE& cpu, D3D12_GPU_DESCRIPTOR_HANDLE& gpu) override
+	{
+		return AllocViews(count, cpu, gpu);
 	}
 
 	// HDR output, scene highlights: this frame's scene brightness (Context::SetHdrScene), until Present

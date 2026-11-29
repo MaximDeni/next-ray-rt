@@ -13,6 +13,9 @@
 
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/shader_patches.h"
+#ifdef USE_DX12
+#include "../xrRenderPC_R4/r4_rtx.h"
+#endif
 #include "../xrRender/tss.h"
 #include "../xrRender/blenders/blender.h"
 #include "../xrRender/blenders/blender_recorder.h"
@@ -634,6 +637,15 @@ SPS* CResourceManager::_CreatePS(LPCSTR _name)
 			src_size = u32(patched.size());
 			xr_strconcat(patched_name, name, "_nxlens1");
 			compile_name = patched_name;
+		}
+#endif
+#ifdef USE_DX12
+		// RTX: the SSS water shaders are top level files (not #included), so they're patched here, not in the includer
+		xr_string rtx_patched;
+		if (rtx::patch_water_shader(source.c_str(), src, src_size, rtx_patched))
+		{
+			src = rtx_patched.c_str();
+			src_size = u32(rtx_patched.size());
 		}
 #endif
 

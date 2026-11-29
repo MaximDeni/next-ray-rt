@@ -69,6 +69,9 @@ void CBlender_accum_spot::Compile(CBlender_Compile& C)
 		C.r_dx10Texture("s_accumulator", r2_RT_accum);
 
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss_tmp);
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_light", "$user$rtx_light"); // RTX: ray traced local light shadow mask (r4_rtx)
+#endif
 
 		C.r_dx10Sampler("smp_nofilter");
 		C.r_dx10Sampler("smp_material");
@@ -100,6 +103,9 @@ void CBlender_accum_spot::Compile(CBlender_Compile& C)
 		C.r_dx10Texture("s_accumulator", r2_RT_accum);
 
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss_tmp);
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_light", "$user$rtx_light"); // RTX: ray traced local light shadow mask (r4_rtx)
+#endif
 
 		C.r_dx10Sampler("smp_nofilter");
 		C.r_dx10Sampler("smp_material");
@@ -130,6 +136,9 @@ void CBlender_accum_spot::Compile(CBlender_Compile& C)
 		C.r_dx10Texture("s_accumulator", r2_RT_accum);
 
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss_tmp);
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_light", "$user$rtx_light"); // RTX: ray traced local light shadow mask (r4_rtx)
+#endif
 
 		C.r_dx10Sampler("smp_nofilter");
 		C.r_dx10Sampler("smp_material");
@@ -212,6 +221,9 @@ void CBlender_accum_spot_msaa::Compile(CBlender_Compile& C)
 		C.r_dx10Texture("s_accumulator", r2_RT_accum);
 
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss_tmp);
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_light", "$user$rtx_light"); // RTX: ray traced local light shadow mask (r4_rtx)
+#endif
 
 		C.r_dx10Sampler("smp_nofilter");
 		C.r_dx10Sampler("smp_material");
@@ -243,6 +255,9 @@ void CBlender_accum_spot_msaa::Compile(CBlender_Compile& C)
 		C.r_dx10Texture("s_accumulator", r2_RT_accum);
 
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss_tmp);
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_light", "$user$rtx_light"); // RTX: ray traced local light shadow mask (r4_rtx)
+#endif
 
 		C.r_dx10Sampler("smp_nofilter");
 		C.r_dx10Sampler("smp_material");
@@ -273,6 +288,9 @@ void CBlender_accum_spot_msaa::Compile(CBlender_Compile& C)
 		C.r_dx10Texture("s_accumulator", r2_RT_accum);
 
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss_tmp);
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_light", "$user$rtx_light"); // RTX: ray traced local light shadow mask (r4_rtx)
+#endif
 
 		C.r_dx10Sampler("smp_nofilter");
 		C.r_dx10Sampler("smp_material");

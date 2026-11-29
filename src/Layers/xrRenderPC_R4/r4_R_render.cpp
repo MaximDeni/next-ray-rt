@@ -1,4 +1,7 @@
 #include "stdafx.h"
+#ifdef USE_DX12
+#include "r4_rtx.h"
+#endif
 #include "r4_hiz.h"
 #include "r4_tex_stream.h"
 #include "../../xrEngine/igame_persistent.h"
@@ -336,6 +339,9 @@ void CRender::Render()
 	{
 		PIX_EVENT(DEFER_SUN);
 		RImplementation.stats.l_visible ++;
+#ifdef USE_DX12
+		rtx::sun_shadows(Target); // RTX: the ray traced sun shadow mask the cascades' passes read (rt_sun)
+#endif
 		render_sun_cascades();
 		Target->increment_light_marker();
 		Target->accum_direct_blend();

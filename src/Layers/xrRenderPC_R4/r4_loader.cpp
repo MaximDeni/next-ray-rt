@@ -1,4 +1,7 @@
 #include "stdafx.h"
+#ifdef USE_DX12
+#include "r4_rtx.h"
+#endif
 #include "r4.h"
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/fbasicvisual.h"
@@ -125,6 +128,9 @@ void CRender::level_Load(IReader* fs)
 
 	// signal loaded
 	b_loaded = TRUE;
+#ifdef USE_DX12
+	rtx::level_loaded(); // RTX: the ray traced scene is built on the next frame
+#endif
 }
 
 namespace tex_streaming { void clear(); }
@@ -135,6 +141,9 @@ void CRender::level_Unload()
 {
 	if (0 == g_pGameLevel) return;
 	if (!b_loaded) return;
+#ifdef USE_DX12
+	rtx::level_unload(); // RTX: before the level's buffers go
+#endif
 	tree_instancing_reset();
 
 	tex_streaming::clear();

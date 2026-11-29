@@ -602,6 +602,7 @@ public:
 		virtual void Transition(Resource* res, D3D12_RESOURCE_STATES state) = 0;
 		virtual ID3D12GraphicsCommandList* List() = 0;
 		virtual Texture2D* BackBuffer(D3D12_CPU_DESCRIPTOR_HANDLE* rtv) = 0; // the swap chain buffer being drawn
+		virtual bool AllocTempViews(UINT count, D3D12_CPU_DESCRIPTOR_HANDLE& cpu, D3D12_GPU_DESCRIPTOR_HANDLE& gpu) = 0;
 	};
 	void ExecuteNative(std::function<void(NativeRecorder&)> fn);
 	// HDR output: the SDR back buffer converted into dst (R10G10B10A2, a render target), as Present does it into the

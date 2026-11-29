@@ -4,6 +4,9 @@
 #include "SkeletonCustom.h"
 #include "light_smap_keep.h"
 #include "../xrRenderPC_R4/r4_vrs.h"
+#ifdef USE_DX12
+#include "../xrRenderPC_R4/r4_rtx.h"
+#endif
 
 extern int ps_r2_shadow_omnipart_vischeck;
 
@@ -499,6 +502,10 @@ void CRender::render_lights(light_Package& LP)
 		//	}
 		//	if (left_some_lights_that_doesn't cast shadows)
 		//		accumulate them
+#ifdef USE_DX12
+		// RTX: the shadowed lights rt_lights takes get shadow rays instead of shadow maps (r4_rtx)
+		rtx::light_shadows(LP.v_shadowed, u32(LP.v_point.size()), u32(LP.v_spot.size()));
+#endif
 #ifdef USE_DX11
 		// Lamps that don't move (their static geometry is kept): the spatial queries of their dynamic objects in
 		// parallel, ahead of the loop below. Each fills its lamp's own list and only reads the spatial database
@@ -522,7 +529,23 @@ void CRender::render_lights(light_Package& LP)
 				PIX_EVENT(GENERATE_SHMAPS);
 #endif
 				// generate spot shadowmap
+#ifdef USE_DX12
+				{
+					// RTX: a group whose lights all use ray traced masks draws no shadow map at all
+					bool any_raster = false;
+					const u16 group = LP.v_shadowed.back()->vis.smap_ID;
+					for (auto it = LP.v_shadowed.rbegin(); it != LP.v_shadowed.rend() && (*it)->vis.smap_ID == group; ++it)
+						if (!rtx::light_skip_smap(*it))
+						{
+							any_raster = true;
+							break;
+						}
+					if (any_raster)
+						Target->phase_smap_spot_clear();
+				}
+#else
 				Target->phase_smap_spot_clear();
+#endif
 				xr_vector<light*>& source = LP.v_shadowed;
 				light* L = source.back();
 				u16			sid = L->vis.smap_ID;
@@ -534,6 +557,15 @@ void CRender::render_lights(light_Package& LP)
 					source.pop_back();
 #ifdef USE_DX11
 					L->m_smap_keep_srv = nullptr; // set below when its kept shadow map is used this frame
+#endif
+#ifdef USE_DX12
+					if (rtx::light_skip_smap(L))
+					{
+						// RTX: its ray traced mask replaces the shadow map: nothing to draw, only the accumulation
+						L->X.S.transluent = FALSE;
+						L_spot_s.push_back(L);
+						continue;
+					}
 #endif
 					// render
 					phase = PHASE_SMAP;
@@ -640,6 +672,7 @@ void CRender::render_lights(light_Package& LP)
 					Target->smap_keep_bind(L);
 #endif
 #ifdef USE_DX12
+					rtx::light_trace(L); // RTX: its shadow rays into the shared mask, right before the accumulation
 					vrs::begin();
 #endif
 					Target->accum_spot(L);

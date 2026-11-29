@@ -1,5 +1,8 @@
 #include "stdafx.h"
 #include "r4_vrs.h"
+#ifdef USE_DX12
+#include "r4_rtx.h"
+#endif
 #include "../xrRender/shader_patches.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
@@ -139,6 +142,21 @@ void CRenderTarget::phase_combine()
 		m_blur_scale.set(scale, -scale).div(12.f);
 	}
 
+#ifdef USE_DX12
+	// RTX: update DDGI probe volume before SSFX AO/IL and combine_1 (while rt_Color still holds G-buffer albedo)
+	{
+		PIX_EVENT(RTX_GI);
+		rtx::gi_frame(this);
+	}
+	if (!Device.m_SecondViewport.IsSVPFrame())
+	{
+		PIX_EVENT(RTX_AO);
+		rtx::ao(this);
+		PIX_EVENT(RTX_GIP);
+		rtx::gip(this);
+	}
+#endif
+
 	{
 		// Disable when rendering SecondViewport
 		if (!Device.m_SecondViewport.IsSVPFrame())
@@ -148,19 +166,27 @@ void CRenderTarget::phase_combine()
 			HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
 			HW.pContext->ClearRenderTargetView(rt_ssfx_temp2->pRT, ColorRGBA);
 
-			if (RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0)
+			if (RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0 && !rtx::ao_active())
 			{
 				ssfx_PrevPos_Requiered = true;
 				{ PIX_EVENT(phase_ssfx_ao); phase_ssfx_ao(); } // [SSFX] - New AO Phase
 			}
 
-			if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0)
+			if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0 && !rtx::gi_active())
 			{
 				ssfx_PrevPos_Requiered = true;
 				{ PIX_EVENT(phase_ssfx_il); phase_ssfx_il(); } // [SSFX] - New IL Phase
 			}
 		}
 	}
+
+#ifdef USE_DX12
+	if (!Device.m_SecondViewport.IsSVPFrame())
+	{
+		PIX_EVENT(RTX_REFL);
+		rtx::reflections(this);
+	}
+#endif
 
 	FLOAT ColorRGBA[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 	// low/hi RTs
@@ -335,6 +361,7 @@ void CRenderTarget::phase_combine()
 
 		RCache.set_c("ssao_noise_tile_factor", fSSAONoise);
 		RCache.set_c("ssao_kernel_size", fSSAOKernelSize);
+		rtx::set_gi_combine_constants();
 
 		if (!RImplementation.o.dx10_msaa)
 			RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
@@ -345,6 +372,7 @@ void CRenderTarget::phase_combine()
 			if (RImplementation.o.dx10_msaa_opt)
 			{
 				RCache.set_Element(s_combine_msaa[0]->E[0]);
+				rtx::set_gi_combine_constants();
 				RCache.set_Stencil(TRUE, D3DCMP_EQUAL, 0x81, 0x81, 0);
 				RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 			}
@@ -353,6 +381,7 @@ void CRenderTarget::phase_combine()
 				for (u32 i = 0; i < RImplementation.o.dx10_msaa_samples; ++i)
 				{
 					RCache.set_Element(s_combine_msaa[i]->E[0]);
+					rtx::set_gi_combine_constants();
 					StateManager.SetSampleMask(u32(1) << i);
 					RCache.set_Stencil(TRUE, D3DCMP_EQUAL, 0x81, 0x81, 0);
 					RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
@@ -369,7 +398,7 @@ void CRenderTarget::phase_combine()
 	else
 		HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0_r->pTexture->surface_get());
 
-	if (RImplementation.o.ssfx_ssr && !Device.m_SecondViewport.IsSVPFrame())
+	if (RImplementation.o.ssfx_ssr && !rtx::refl_active() && !Device.m_SecondViewport.IsSVPFrame())
 	{
 		ssfx_PrevPos_Requiered = true;
 		{ PIX_EVENT(phase_ssfx_ssr); phase_ssfx_ssr(); } // [SSFX] - New SSR Phase
@@ -378,7 +407,23 @@ void CRenderTarget::phase_combine()
 	// [SSFX] - Water SSR rendering
 	// Nothing samples the water SSR buffers when no water surface is in view: skip the clears, the copy and the two
 	// full-screen passes (blur, waves) in that case
+#ifdef USE_DX12
+	rtx::water_reset();
+#endif
 	if (RImplementation.o.ssfx_water && !Device.m_SecondViewport.IsSVPFrame() && !RImplementation.GMBase.RGraph.mapWater.empty())
+#ifdef USE_DX12
+	if (rtx::water_begin(this))
+	{
+		// RTX: the water geometry writes its surface (patched water SSR shader), one mirror ray per water pixel
+		// is traced from it; ssfx_water.ps reads $user$rtx_water. The SSS screen space trace, its copy and blur are not needed
+		RCache.set_xform_world(Fidentity);
+		RImplementation.GMBase.r_dsgraph_render_water_ssr();
+		set_viewport_size(HW.pContext, float(Device.dwRenderWidth), float(Device.dwRenderHeight));
+		{ PIX_EVENT(rtx_water_refl); rtx::water_trace(this); }
+		{ PIX_EVENT(phase_ssfx_water_waves); phase_ssfx_water_waves(); }
+	}
+	else
+#endif
 	{
 		FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 		HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
@@ -805,6 +850,8 @@ void CRenderTarget::phase_combine()
 #ifdef USE_DX12
 	// Variable rate shading: the next frame's shading rates from this frame (r4_vrs)
 	vrs::build(this);
+	// RTX: ray traced passes on rt_Color (r4_rtx)
+	rtx::frame(this);
 #endif
 
 	// Upscaler (DLSS / FSR): upscale rt_Color to output resolution, everything after this runs at output resolution

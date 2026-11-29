@@ -100,6 +100,20 @@ protected:
 public:
 	BOOL has_visible_bones();
 
+	// RTX: child mesh inspection for dynamic/skinned TLAS collection (r4_rtx.cpp)
+	enum
+	{
+		rtx_rm_soft = RM_SKINNING_SOFT,
+		rtx_rm_single = RM_SINGLE,
+		rtx_rm_1b = RM_SKINNING_1B,
+		rtx_rm_2b = RM_SKINNING_2B,
+		rtx_rm_3b = RM_SKINNING_3B,
+		rtx_rm_4b = RM_SKINNING_4B
+	};
+	u16 rtx_render_mode() const { return RenderMode; }
+	u32 rtx_single_bone() const { return RMS_boneid; }
+	u32 rtx_bone_count() const { return RMS_bonecount; }
+
 	//--DSR-- SilencerOverheat_start
 	BOOL has_bone_id(u16 bone_id)
 	{

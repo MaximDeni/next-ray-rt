@@ -632,6 +632,11 @@ ShaderElement* CBlender_Compile::_lua_Compile(LPCSTR namesp, LPCSTR name)
 	bool bFirstPass = false;
 	adopt_compiler ac = adopt_compiler(this, bFirstPass);
 	element(ac, t_0, t_1, t_d);
+#ifdef USE_DX12
+	// RTX: the patched SSS water shader reads the ray traced water reflection; its .s script doesn't bind it
+	if (!xr_strcmp(namesp, "ssfx_water"))
+		r_dx10Texture("s_rtx_water", "$user$rtx_water");
+#endif
 	r_End();
 	ShaderElement* _r = dxRenderDeviceRender::Instance().Resources->_CreateElement(E);
 	return _r;

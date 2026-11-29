@@ -47,6 +47,12 @@ void CBlender_combine::Compile(CBlender_Compile& C)
 
 		C.r_dx10Texture("ssfx_ao", r2_RT_ssfx_temp);
 		C.r_dx10Texture("ssfx_il", r2_RT_ssfx_temp2);
+		C.r_dx10Texture("s_rtx_gi_irr", "$user$rtx_gi_irr");
+		C.r_dx10Texture("s_rtx_gi_dist", "$user$rtx_gi_dist");
+		C.r_dx10Texture("s_rtx_gi_state", "$user$rtx_gi_state");
+		C.r_dx10Texture("s_rtx_refl", "$user$rtx_refl");
+		C.r_dx10Texture("s_rtx_ao", "$user$rtx_ao");
+		C.r_dx10Texture("s_rtx_gip", "$user$rtx_gip");
 
 		C.r_dx10Texture("s_motion_vectors", r2_RT_ssfx_motion_vectors);
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss); // Debug
@@ -245,6 +251,12 @@ void CBlender_combine_msaa::Compile(CBlender_Compile& C)
 
 		C.r_dx10Texture("ssfx_ao", r2_RT_ssfx_temp);
 		C.r_dx10Texture("ssfx_il", r2_RT_ssfx_temp2);
+		C.r_dx10Texture("s_rtx_gi_irr", "$user$rtx_gi_irr");
+		C.r_dx10Texture("s_rtx_gi_dist", "$user$rtx_gi_dist");
+		C.r_dx10Texture("s_rtx_gi_state", "$user$rtx_gi_state");
+		C.r_dx10Texture("s_rtx_refl", "$user$rtx_refl");
+		C.r_dx10Texture("s_rtx_ao", "$user$rtx_ao");
+		C.r_dx10Texture("s_rtx_gip", "$user$rtx_gip");
 
 		C.r_dx10Texture("s_motion_vectors", r2_RT_ssfx_motion_vectors);
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss); // Debug

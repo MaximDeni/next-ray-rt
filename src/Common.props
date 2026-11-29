@@ -68,6 +68,23 @@
       <DelayLoadDLLs>libxess.dll;libxess_fg.dll;libxell.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
     </Link>
   </ItemDefinitionGroup>
+  <!-- NVIDIA NRD SDK (DX12 ray tracing denoiser): static library built from sdk/NRD submodule -->
+  <PropertyGroup>
+    <xrNrdDir>$(xrSdkDir)NRD\</xrNrdDir>
+    <xrNrdLib Condition="Exists('$(xrNrdDir)_Bin\Release\NRD.lib')">true</xrNrdLib>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(xrNrdLib)'=='true' And '$(MSBuildProjectName)'=='xrRender_R5'">
+    <ClCompile>
+      <PreprocessorDefinitions>XR_NRD_SDK;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(xrNrdDir)Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(xrNrdLib)'=='true' And '$(MSBuildProjectName)'=='xrEngineDX12'">
+    <Link>
+      <AdditionalLibraryDirectories>$(xrNrdDir)_Bin\Release;$(SolutionDir)..\_build\nrd\_deps\shadermake-build\Release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>NRD.lib;ShaderMakeBlob.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
   <!-- d3dx9_43.dll and d3dx11_43.dll (the DirectX runtime) delay-loaded: the exes start without them, so the build machine (no DirectX
        runtime) can run them for the crash report symbols (-dump_symbols) -->
   <ItemDefinitionGroup Condition="'$(MSBuildProjectName)'=='xrEngine' Or '$(MSBuildProjectName)'=='xrEngineDX12'">

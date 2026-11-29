@@ -13,6 +13,9 @@
 #include "SkeletonCustom.h"
 #include "../../xrEngine/fmesh.h"
 #include "flod.h"
+#ifdef USE_DX12
+#include "../xrRenderPC_R4/r4_rtx.h"
+#endif
 
 #include "../../xrEngine/xr_object.h"
 
@@ -598,6 +601,9 @@ void CDSGraphManager::r_dsgraph_render_water_ssr()
 		VERIFY(V);
 
 		RCache.set_Shader(RImplementation.Target->s_ssfx_water_ssr);
+#ifdef USE_DX12
+		RCache.set_c("rtx_water", rtx::water_constants()); // RTX: the patched shader writes the surface for RT
+#endif
 
 		RCache.set_xform_world(*N.pMatrix);
 		RImplementation.apply_object(N.pObject);
@@ -627,6 +633,9 @@ void CDSGraphManager::r_dsgraph_render_water()
 		if (RImplementation.o.ssfx_water)
 		{
 			RCache.set_Shader(RImplementation.Target->s_ssfx_water);
+#ifdef USE_DX12
+			RCache.set_c("rtx_water", rtx::water_constants()); // RTX: reflection from $user$rtx_water
+#endif
 		}
 #endif
 

@@ -441,7 +441,12 @@ public:
 	{
 		string64 key = "", mode = "";
 		sscanf(args, "%63s %63s", key, mode);
-		int dik = (key[0] >= '0' && key[0] <= '9') ? atoi(key) : keyname_to_dik(key);
+		// RTX: keyname_to_dik dereferences null for an unknown name (crash on "rc_key a"); key names are kA, kW, ...
+		int dik = 0;
+		if (key[0] >= '0' && key[0] <= '9')
+			dik = atoi(key);
+		else if (_keyboard* kb = key[0] ? keyname_to_ptr(key) : nullptr)
+			dik = kb->dik;
 		if (dik <= 0)
 		{
 			Msg("! rc_key: unknown key '%s'", key);

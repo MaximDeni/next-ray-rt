@@ -1,4 +1,7 @@
 #include "stdafx.h"
+#ifdef USE_DX12
+#include "r4_rtx.h"
+#endif
 #pragma hdrstop
 
 #include "Blender_light_direct.h"
@@ -44,6 +47,9 @@ void CBlender_accum_direct::Compile(CBlender_Compile& C)
 
 		//C.r_dx10Texture("s_hud_mask", r2_RT_ssfx_hud);
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss);
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_sun", "$user$rtx_sun"); // RTX: ray traced sun shadow mask (r4_rtx)
+#endif
 
 		C.r_dx10Sampler("smp_nofilter");
 		C.r_dx10Sampler("smp_material");
@@ -69,6 +75,9 @@ void CBlender_accum_direct::Compile(CBlender_Compile& C)
 
 		//C.r_dx10Texture("s_hud_mask", r2_RT_ssfx_hud);
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss);
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_sun", "$user$rtx_sun"); // RTX: ray traced sun shadow mask (r4_rtx)
+#endif
 
 		C.r_dx10Sampler("smp_nofilter");
 		C.r_dx10Sampler("smp_material");
@@ -118,6 +127,9 @@ void CBlender_accum_direct::Compile(CBlender_Compile& C)
 		C.r_dx10Texture("s_smap_minmax", r2_RT_smap_depth_minmax);
 
 		//C.r_dx10Texture("s_hud_mask", r2_RT_ssfx_hud);
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_sun", "$user$rtx_sun"); // RTX: ray traced sun shadow mask (r4_rtx)
+#endif
 
 		C.r_dx10Sampler("smp_nofilter");
 		C.r_dx10Sampler("smp_material");
@@ -182,6 +194,9 @@ void CBlender_accum_direct_msaa::Compile(CBlender_Compile& C)
 
 		//C.r_dx10Texture("s_hud_mask", r2_RT_ssfx_hud);
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss);
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_sun", "$user$rtx_sun"); // RTX: ray traced sun shadow mask (r4_rtx)
+#endif
 
 		C.r_dx10Sampler("smp_nofilter");
 		C.r_dx10Sampler("smp_material");
@@ -207,6 +222,9 @@ void CBlender_accum_direct_msaa::Compile(CBlender_Compile& C)
 
 		//C.r_dx10Texture("s_hud_mask", r2_RT_ssfx_hud);
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss);
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_sun", "$user$rtx_sun"); // RTX: ray traced sun shadow mask (r4_rtx)
+#endif
 
 		C.r_dx10Sampler("smp_nofilter");
 		C.r_dx10Sampler("smp_material");
@@ -262,6 +280,9 @@ void CBlender_accum_direct_msaa::Compile(CBlender_Compile& C)
 		C.r_dx10Texture("s_smap_minmax", r2_RT_smap_depth_minmax);
 
 		//C.r_dx10Texture("s_hud_mask", r2_RT_ssfx_hud);
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_sun", "$user$rtx_sun"); // RTX: ray traced sun shadow mask (r4_rtx)
+#endif
 
 		C.r_dx10Sampler("smp_nofilter");
 		C.r_dx10Sampler("smp_material");

@@ -1,5 +1,8 @@
 #include "stdafx.h"
 #include "r4_vrs.h"
+#ifdef USE_DX12
+#include "r4_rtx.h"
+#endif
 #include "../xrRender/shader_patches.h"
 #include "r4.h"
 #include "../xrRender/fbasicvisual.h"
@@ -587,6 +590,7 @@ void CRender::destroy()
 	hiz::destroy();
 #ifdef USE_DX12
 	vrs::release();
+	rtx::release();
 #endif
 	light_smap_keep::destroy();
 	sun_cache::destroy();
@@ -1763,6 +1767,22 @@ public:
 		data[size] = 0;
 		FS.r_close(R);
 
+#ifdef USE_DX12
+		// RTX: the sun passes' shadow read goes through the ray traced mask, combine_1 through DDGI (r4_rtx)
+		xr_string rtx_patched;
+		if (rtx::patch_sun_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
+		    rtx::patch_light_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
+		    rtx::patch_combine_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
+		    rtx::patch_water_shader(pFileName, (LPCSTR)data, size, rtx_patched))
+		{
+			xr_free(data);
+			size = u32(rtx_patched.size());
+			data = xr_alloc<u8>(size + 1);
+			CopyMemory(data, rtx_patched.c_str(), size);
+			data[size] = 0;
+		}
+#endif
+
 		*ppData = data;
 		*pBytes = size;
 		return D3D_OK;
@@ -2398,6 +2418,39 @@ HRESULT CRender::shader_compile(
 	def_it++;
 	sh_name[len] = '1';
 	++len;
+
+#ifdef USE_DX12
+	// RTX: the sun passes are patched as they're read (r4_rtx): a name of their own in the shader cache
+	defines[def_it].Name = "RTX_PATCH";
+	defines[def_it].Definition = "1";
+	def_it++;
+	sh_name[len] = 'r';
+	++len;
+	// RTX: the local lights' passes (accum_base.ps) read the ray traced shadow masks, a revision letter of the patch
+	if (!strncmp(name, "accum_spot", 10) || !strncmp(name, "accum_omni", 10))
+	{
+		sh_name[len] = 'b';
+		++len;
+	}
+	// RTX: SIGMA square-root shadow encoding uses rtx_sun.y in accum_sun*
+	if (!strncmp(name, "accum_sun", 9))
+	{
+		sh_name[len] = 'b';
+		++len;
+	}
+	// RTX: ssfx_water / ssfx_water_ssr read rtx_water and $user$rtx_water
+	if (!strncmp(name, "ssfx_water", 10))
+	{
+		sh_name[len] = 'j';
+		++len;
+	}
+	// RTX: combine_1 (+ hmodel.h) reads $user$rtx_refl, $user$rtx_ao and rtx_* uniforms
+	if (!strncmp(name, "combine_1", 9))
+	{
+		sh_name[len] = 'j';
+		++len;
+	}
+#endif
 
 	//Be carefull!!!!! this should be at the end to correctly generate
 	//compiled shader name;

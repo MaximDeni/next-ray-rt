@@ -11,6 +11,12 @@
 #include "../xrRenderPC_R4/r4_vrs.h"
 extern Fvector3 ps_r4_sun_smap_scale;
 extern int ps_r4_sun_parallel_cull;
+#endif
+#ifdef USE_DX12
+#include "../xrRenderPC_R4/r4_rtx.h"
+#endif
+
+#ifdef USE_DX11
 
 // Far cascades can render into a corner of the shadow map (r4_sun_smap_scale): the pixels a cascade uses
 static u32 sun_smap_used(u32 cascade_ind)
@@ -122,48 +128,54 @@ void CRender::render_sun_cascades()
 		for (u32 i = 0; i < count; ++i)
 			render_sun_cascade(i);
 
-		// Visible receivers in each cascade, for culling casters of a later frame (r4_sun_receivers.h)
+#ifdef USE_DX12
+		// RTX: the ray traced sun mask replaces the shadow maps, so skip caster culling and static SMAP traversal
+		if (!rtx::sun_active())
+#endif
 		{
-			Fmatrix xforms[3];
-			const u32 n = _min(count, 3u);
-			for (u32 i = 0; i < n; ++i)
+			// Visible receivers in each cascade, for culling casters of a later frame (r4_sun_receivers.h)
 			{
-				xforms[i] = m_sun_cascades[i].xform;
-				m_sun_cascades[i].GMCascade.i_sun_cascade = int(i);
+				Fmatrix xforms[3];
+				const u32 n = _min(count, 3u);
+				for (u32 i = 0; i < n; ++i)
+				{
+					xforms[i] = m_sun_cascades[i].xform;
+					m_sun_cascades[i].GMCascade.i_sun_cascade = int(i);
+				}
+				sun_receivers::dispatch(xforms, n);
 			}
-			sun_receivers::dispatch(xforms, n);
-		}
 
-		// Static geometry of all cascades at once: each cascade has its own graph, and the traversal only reads
-		// the level (the graphs' shader element choice reads phase, set here before)
-		{
-			PROF_EVENT("Render Cascades: parallel static traverse");
-			phase = PHASE_SMAP;
-			xr_parallel_for(0u, count, [this, count](u32 i)
+			// Static geometry of all cascades at once: each cascade has its own graph, and the traversal only reads
+			// the level (the graphs' shader element choice reads phase, set here before)
 			{
-				sun::cascade& cascade = m_sun_cascades[i];
-				if (cascade.cache_mode == sun_cache::m_window)
+				PROF_EVENT("Render Cascades: parallel static traverse");
+				phase = PHASE_SMAP;
+				xr_parallel_for(0u, count, [this, count](u32 i)
 				{
-					// Kept map: only the trees and bushes of the frame (they sway); the dynamic casters are queried
-					// with the frame's frustum too
-					capture_kept_trees(cascade, pOutdoorSector, i, count);
-					return;
-				}
-				if (cascade.cache_mode == sun_cache::m_refresh)
-				{
-					// The kept map's grown box without trees and bushes (or with them, r4_sun_cascade_cache_trees);
-					// the receivers of later frames are unknown: no caster culling. The frame's trees are captured once
-					// the kept map is drawn
-					cascade.GMCascade.i_sun_cascade = -1;
-					cascade.GMCascade.i_static_filter = sun_cache::keeps_trees(i, count) ? 0 : 1;
-					cascade.GMCascade.traverse(pOutdoorSector, sun_cache::big_frustum(i), cascade.cull_COP, sun_cache::big_xform(i));
+					sun::cascade& cascade = m_sun_cascades[i];
+					if (cascade.cache_mode == sun_cache::m_window)
+					{
+						// Kept map: only the trees and bushes of the frame (they sway); the dynamic casters are queried
+						// with the frame's frustum too
+						capture_kept_trees(cascade, pOutdoorSector, i, count);
+						return;
+					}
+					if (cascade.cache_mode == sun_cache::m_refresh)
+					{
+						// The kept map's grown box without trees and bushes (or with them, r4_sun_cascade_cache_trees);
+						// the receivers of later frames are unknown: no caster culling. The frame's trees are captured once
+						// the kept map is drawn
+						cascade.GMCascade.i_sun_cascade = -1;
+						cascade.GMCascade.i_static_filter = sun_cache::keeps_trees(i, count) ? 0 : 1;
+						cascade.GMCascade.traverse(pOutdoorSector, sun_cache::big_frustum(i), cascade.cull_COP, sun_cache::big_xform(i));
+						cascade.GMCascade.r_dsgraph_capture_static();
+						cascade.GMCascade.i_static_filter = 0;
+						return;
+					}
+					cascade.GMCascade.traverse(pOutdoorSector, cascade.cull_frustum, cascade.cull_COP, cascade.cull_xform);
 					cascade.GMCascade.r_dsgraph_capture_static();
-					cascade.GMCascade.i_static_filter = 0;
-					return;
-				}
-				cascade.GMCascade.traverse(pOutdoorSector, cascade.cull_frustum, cascade.cull_COP, cascade.cull_xform);
-				cascade.GMCascade.r_dsgraph_capture_static();
-			});
+				});
+			}
 		}
 
 		s_sun_cascade_step = sun_cascade_render;
@@ -376,6 +388,12 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 			cascade.xform = cull_xform;
 
 #ifdef USE_DX11
+#ifdef USE_DX12
+			// RTX: skip the kept shadow map cache while the ray traced sun mask is active
+			if (rtx::sun_active())
+				cascade.cache_mode = sun_cache::m_off;
+			else
+#endif
 			// A far cascade kept between frames (r4_sun_cache.h): the window's transform draws and accumulates
 			{
 				Fmatrix window;
@@ -403,44 +421,66 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 	if (s_sun_cascade_step == sun_cascade_prepare)
 		return;
 
+#ifdef USE_DX12
+	const bool rtx_sun = rtx::sun_active();
+#else
+	const bool rtx_sun = false;
+#endif
+
 	// Begin SMAP-render
-	if (s_sun_cascade_step == sun_cascade_render)
+	if (!rtx_sun)
 	{
-		PROF_EVENT("Render Cascade: SMAP traverse dynamic");
-		phase = PHASE_SMAP;
-		cascade.GMCascade.r_dsgraph_capture_dynamic();
+		if (s_sun_cascade_step == sun_cascade_render)
+		{
+			PROF_EVENT("Render Cascade: SMAP traverse dynamic");
+			phase = PHASE_SMAP;
+			cascade.GMCascade.r_dsgraph_capture_dynamic();
+		}
+		else
+		{
+			PROF_EVENT("Render Cascade: SMAP traverse");
+			phase = PHASE_SMAP;
+#ifdef USE_DX11
+			if (cascade.cache_mode != sun_cache::m_off)
+			{
+				if (cascade.cache_mode == sun_cache::m_refresh)
+				{
+					cascade.GMCascade.i_sun_cascade = -1;
+					cascade.GMCascade.i_static_filter = sun_cache::keeps_trees(cascade_ind, u32(m_sun_cascades.size())) ? 0 : 1;
+					cascade.GMCascade.traverse(pOutdoorSector, sun_cache::big_frustum(cascade_ind), cascade.cull_COP, sun_cache::big_xform(cascade_ind));
+					cascade.GMCascade.r_dsgraph_capture_static();
+					cascade.GMCascade.i_static_filter = 0;
+					cascade.GMCascade.i_vBase = cascade.cull_COP;
+					cascade.GMCascade.i_frustum = cascade.cull_frustum;
+					cascade.GMCascade.i_mXFORM = cascade.cull_xform;
+				}
+				else
+					capture_kept_trees(cascade, pOutdoorSector, cascade_ind, u32(m_sun_cascades.size()));
+				cascade.GMCascade.r_dsgraph_capture_dynamic();
+			}
+			else
+#endif
+			{
+				cascade.GMCascade.traverse(pOutdoorSector, cascade.cull_frustum, cascade.cull_COP, cascade.cull_xform);
+				cascade.GMCascade.r_dsgraph_capture(false, true);
+			}
+		}
+	}
+
+	// Finalize & Cleanup
+	if (rtx_sun)
+	{
+		// RTX: accum_direct_cascade still needs combine (for far edge fade / volumetrics), but no shadow casters are drawn.
+		// Clear the depth atlas once so bound s_smap (e.g. volumetric sunshafts) never reads stale depth.
+		fuckingsun->X.D.combine = cull_xform;
+		fuckingsun->X.D.transluent = FALSE;
+#ifdef USE_DX11
+		Target->m_sun_smap_scale = 1.f;
+		if (cascade_ind == 0)
+			HW.pContext->ClearDepthStencilView(Target->rt_smap_depth->pZRT, D3D_CLEAR_DEPTH, 1.f, 0L);
+#endif
 	}
 	else
-    {
-        PROF_EVENT("Render Cascade: SMAP traverse");
-        phase = PHASE_SMAP;
-#ifdef USE_DX11
-        if (cascade.cache_mode != sun_cache::m_off)
-        {
-            if (cascade.cache_mode == sun_cache::m_refresh)
-            {
-                cascade.GMCascade.i_sun_cascade = -1;
-                cascade.GMCascade.i_static_filter = sun_cache::keeps_trees(cascade_ind, u32(m_sun_cascades.size())) ? 0 : 1;
-                cascade.GMCascade.traverse(pOutdoorSector, sun_cache::big_frustum(cascade_ind), cascade.cull_COP, sun_cache::big_xform(cascade_ind));
-                cascade.GMCascade.r_dsgraph_capture_static();
-                cascade.GMCascade.i_static_filter = 0;
-                cascade.GMCascade.i_vBase = cascade.cull_COP;
-                cascade.GMCascade.i_frustum = cascade.cull_frustum;
-                cascade.GMCascade.i_mXFORM = cascade.cull_xform;
-            }
-            else
-                capture_kept_trees(cascade, pOutdoorSector, cascade_ind, u32(m_sun_cascades.size()));
-            cascade.GMCascade.r_dsgraph_capture_dynamic();
-        }
-        else
-#endif
-        {
-            cascade.GMCascade.traverse(pOutdoorSector, cascade.cull_frustum, cascade.cull_COP, cascade.cull_xform);
-            cascade.GMCascade.r_dsgraph_capture(false, true);
-        }
-    }
-
-    // Finalize & Cleanup
     {
         PROF_EVENT("Render Cascade: SMAP Finalize");
 #ifdef USE_DX11
@@ -550,7 +590,7 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 	Target->phase_accumulator();
 
 #if defined(USE_DX10) || defined(USE_DX11)
-	if (Target->use_minmax_sm_this_frame())
+	if (!rtx_sun && Target->use_minmax_sm_this_frame())
 	{
 #if defined(USE_DX10) || defined(USE_DX11)
 		PIX_EVENT(SE_SUN_NEAR_MINMAX_GENERATE);

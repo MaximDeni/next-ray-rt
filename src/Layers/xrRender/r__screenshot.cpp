@@ -914,7 +914,8 @@ void CRender::ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* me
 		{
 			string64 t_stemp;
 			string_path buf;
-			xr_sprintf(buf, sizeof(buf), "ss_%s_%s_(%s).%s", Core.UserName, timestamp(t_stemp),
+			// RTX: the frame number keeps shots of the same second apart (frame-to-frame comparisons, scripts/flicker_measure.ps1)
+			xr_sprintf(buf, sizeof(buf), "ss_%s_%s_f%u_(%s).%s", Core.UserName, timestamp(t_stemp), Device.dwFrame,
 				(g_pGameLevel) ? g_pGameLevel->name().c_str() : "mainmenu", ps_r_screenshot_token == 0 ? "jpg" : (ps_r_screenshot_token == 1 ? "png" : "tga"));
 			if (ps_r_screenshot_token == 0)
 			{

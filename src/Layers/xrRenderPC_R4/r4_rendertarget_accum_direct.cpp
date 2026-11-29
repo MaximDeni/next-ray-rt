@@ -1,4 +1,7 @@
 #include "stdafx.h"
+#ifdef USE_DX12
+#include "r4_rtx.h"
+#endif
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
 
@@ -595,6 +598,10 @@ void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix&
 		// the far cascade's edges and treats the rest as outside with it; shaders without the constant ignore it
 		RCache.set_c("nextray_smap_scale", m_sun_smap_scale, 1.f / m_sun_smap_scale, 0.f, 0.f);
 		RCache.set_c("m_sunmask", m_clouds_shadow);
+#ifdef USE_DX12
+		// RTX: the patched sun passes read the ray traced mask instead of the shadow map while x is 1 (r4_rtx); y is 1 for NRD SIGMA sqrt-encoded shadow
+		RCache.set_c("rtx_sun", rtx::sun_active() ? 1.f : 0.f, rtx::sun_sigma_active() ? 1.f : 0.f, 0.f, 0.f);
+#endif
 
 		if (sub_phase == SE_SUN_FAR)
 		{
