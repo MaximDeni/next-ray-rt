@@ -8,6 +8,12 @@ effects that screen-space and shadow-map techniques can't do well.
 > **Status: work in progress.** No binary release yet. Expect visual issues and changing defaults. RT is off by default
 > (`rt_enable 1` turns it on). Only the DX12 exe (`AnomalyDX12AVX.exe`) has it.
 
+> [!WARNING]
+> **Tested only with G.A.M.M.A. 0.9.5.** The RT passes read the G-buffer of GAMMA's shader mods (Screen Space Shaders
+> and Atmospherics) and patch their `combine_1` / `hmodel.h` / sun shaders when they load. Plain S.T.A.L.K.E.R. Anomaly
+> or other modpacks with different shaders are **not supported** in this state: with RT enabled expect wrong lighting,
+> shader patch failures or errors.
+
 ## What is ray traced
 
 All passes use DXR 1.1 inline ray queries in compute shaders (`cs_6_6`); no ray tracing pipeline objects.
@@ -25,7 +31,7 @@ Useful commands: `rt_stats` (scene and GPU time of every pass to the log), `rt_d
 `rt_reload_shaders` (recompile the RT shaders without restarting), `rt_gi_pixel_half 0/1`, `rt_gi_pixel_denoiser 0/1`.
 All `rt_*` commands are listed in `src/Layers/xrRender/xrRender_console.cpp`.
 
-Requirements: a GPU with DXR 1.1, Shader Model 6.6 and native 16-bit types, Windows 10/11. Developed and tested on an
+Requirements: G.A.M.M.A. 0.9.5 (see the warning above), a GPU with DXR 1.1, Shader Model 6.6 and native 16-bit types, Windows 10/11. Developed and tested on an
 NVIDIA RTX 5060 (8 GB) only.
 
 ## Building
