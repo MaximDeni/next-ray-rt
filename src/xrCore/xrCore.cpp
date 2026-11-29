@@ -150,6 +150,7 @@ void xrCore::_initialize(LPCSTR _ApplicationName, xrLogger::LogCallback cb, BOOL
 		// demonized: Print modded exes version
 		Msg("%s version %s\n", get_modded_exes_name(), get_modded_exes_version_string().c_str());
 		Msg("neXt-Ray %s\n", NEXTRAY_VERSION);
+		Msg("neXt-Ray RT %s (based on neXt-Ray %s)\n", NEXTRAY_RT_VERSION, NEXTRAY_RT_BASE);
 		Msg("Game started: %s\n", timeInDMYHMSMMM().c_str());
 		EFS._initialize();
 #ifdef DEBUG

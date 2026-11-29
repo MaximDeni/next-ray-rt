@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r4_rtx.h"
+#include "../../xrCore/nextray_version.h"
 #include "r4_rendertarget.h"
 #include "../xrRender/FVisual.h"
 #include "../xrRender/FProgressive.h"
@@ -3512,6 +3513,7 @@ namespace
 
 	void log_dyn_stats()
 	{
+		Msg("* RTX: neXt-Ray RT %s (based on neXt-Ray %s)", NEXTRAY_RT_VERSION, NEXTRAY_RT_BASE);
 		const u32 level_nomat = s_scene.stat_nomat_no_uv + s_scene.stat_nomat_no_tex + s_scene.stat_nomat_no_surf +
 		                        s_scene.stat_nomat_no_desc + s_scene.stat_nomat_badfmt;
 		const u32 desc_views = u32(s_scene.textures.size() + s_scene.buffers.size()) +

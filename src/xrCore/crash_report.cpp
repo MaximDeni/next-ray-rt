@@ -395,6 +395,7 @@ LPCSTR write(LPCSTR what, const void* exception_context, void* thread)
 	}
 	fprintf(f, "neXt-Ray %s crash report, %04d-%02d-%02d %02d:%02d:%02d\r\n", NEXTRAY_VERSION, t.wYear, t.wMonth,
 		t.wDay, t.wHour, t.wMinute, t.wSecond);
+	fprintf(f, "neXt-Ray RT %s (based on neXt-Ray %s)\r\n", NEXTRAY_RT_VERSION, NEXTRAY_RT_BASE);
 	fprintf(f, "%s (built %s)%s, MO2 profile: %s\r\n", exe_name, built, wine_version().c_str(),
 		mod_origin::profile()[0] ? mod_origin::profile() : "-");
 	char context[1024] = "";
