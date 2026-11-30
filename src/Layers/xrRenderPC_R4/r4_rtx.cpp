@@ -13,6 +13,7 @@
 #include "../xrRender/dxEnvironmentRender.h"
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/xrRender_console.h"
+extern Fvector4 ps_ssfx_fog; // SSS height fog (height, density, sun colour)
 #include "../../xrEngine/Environment.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/Fmesh.h"
@@ -20,7 +21,7 @@
 #include "../../xrEngine/xr_object.h"
 #include <D3DCompiler.h>
 
-int ps_rtx_enable = 0;
+int ps_rtx_enable = 1; // on by default; off on GPUs without DXR 1.1 (checked at init)
 int ps_rtx_debug_view = 0;
 int ps_rtx_trees = 1;
 int ps_rtx_dyn = 1;
@@ -43,7 +44,7 @@ float ps_rtx_light_radius = 0.5f; // radius of a light's disc (m); spots x0.5, p
 float ps_rtx_light_player_eye = 0.7f; // RTX: shadows of the player's torch cast from this far toward the eye (0 = at the torch)
 float ps_rtx_light_exclude_player = 1.0f; // RTX: the same for the player's own flashlight (m)
 float ps_rtx_light_exclude = 0.35f; // stop shadow rays this far before the light center so lamp fixtures/mounts don't self-shadow (m)
-int ps_rtx_lights_hist = 4; // lights with a history slot (soft shadows), 0..8
+int ps_rtx_lights_hist = 8; // lights with a history slot (soft shadows), 0..8
 float ps_rtx_sun_angle = 0.53f;
 int ps_rtx_fast_geom = 0; // static visuals from position-only fast geometry (lacks TEXCOORD0 UVs)
 Fvector3 ps_rtx_sun_bias = { 0.03f, 0.003f, 500.f }; // normal offset: x + depth * y; z: shadow ray length (m)
@@ -53,7 +54,7 @@ float ps_rtx_gi_spacing = 1.5f;
 int ps_rtx_gi_probes_per_frame = 512;
 int ps_rtx_gi_rays = 64;
 float ps_rtx_gi_hysteresis = 0.96f;
-float ps_rtx_gi_intensity = 2.0f; // the SSFX indirect light skipped under rt_gi 1 lifted the ambient about twofold
+float ps_rtx_gi_intensity = 1.0f; // at 1 the RT ambient already matches the raster (1.01x), 2 overexposed lit areas
 int ps_rtx_gi_pixel = 1; // RTX: indirect diffuse traced per pixel with the SHaRC cache (0: DDGI probes)
 int ps_rtx_gi_pixel_half = 1; // RTX: half resolution
 int ps_rtx_gi_pixel_rays = 1; // RTX: rays per pixel
@@ -65,15 +66,22 @@ int ps_rtx_gi_pixel_denoiser = 1; // RTX: 1 NVIDIA NRD REBLUR_DIFFUSE (full reso
 int ps_rtx_sharc_update_opaque = 0; // RTX: cache update rays ignore alpha (NVIDIA: any-hit of leaves dominates the update)
 int ps_rtx_sharc_capacity_log2 = 20; // RTX: 2^20 entries (40 MB). NVIDIA suggests 2^22 (160 MB), but with REBLUR it ran an 8 GB card out of VRAM (crash while loading a model)
 int ps_rtx_gi_probes_per_frame_px = 128; // RTX: DDGI probes per frame while rt_gi_pixel 1 (they only light reflection hits then)
+float ps_rtx_gi_flora_shade = 0.5f; // RTX: darkening of RT indirect on grass/leaves by baked sky visibility (vis^k), artistic
+float ps_rtx_gi_contrast = 1.3f; // RTX: contrast of RT indirect around the open-sky irradiance (1 = as traced), artistic
 float ps_rtx_gi_flora = 0.5f; // RTX: share of the probe GI on grass and leaves (the rest stays raster ambient)
 float ps_rtx_gi_hemi = 0.5f; // RTX: share of the baked hemi (sky visibility) kept on non-flora surfaces under rt_gi 1
 int ps_rtx_gi_lights = 1; // RTX: local lights (lamps, fires) light the probe and reflection hits
 int ps_rtx_gi_lights_max = 32; // RTX: nearest/brightest lights passed to the hit shading
-int ps_rtx_gi_lights_player = 0; // RTX: the player's flashlight bounces too (off: its light jumps with the camera and makes the GI breathe)
+int ps_rtx_gi_lights_player = 1; // the flashlight bounces too; no breathing, only a 0.2-0.5 s NRD trail on sharp turns
 int ps_rtx_gi_ambient_only = 0; // 1: ambient term only, 2: raster diffuse ambient light, 3: probe diffuse ambient light
 // // RTX debug: the combine shows only the ambient (hdiffuse) term, with rt_gi 0 and 1 alike
 int ps_rtx_gi_brdf = 1; // RTX: 1 = probe light goes through the engine's ambient BRDF (hmodel.h), 0 = replaces hdiffuse
-float ps_rtx_gi_ambient = 1.0f; // RTX: share of the engine's flat ambient colour kept under rt_gi 1
+float ps_rtx_gi_bleed_sky = 4.f; // RTX: the same saturation for the cached light at the hit (sky and further bounces)
+float ps_rtx_gi_bleed = 2.f; // RTX: saturation of the hit surfaces in the GI gather (1 = as textured)
+float ps_rtx_gi_sky = 1.f; // RTX: sky share of the per-pixel GI gather (GAMMA's ambient cubemap stands in for bounce)
+float ps_rtx_gi_bounce = 4.f; // RTX: bounce share of the per-pixel GI gather; at 1 the colour bleed was ~5% of the sky light outdoors, invisible on GAMMA textures
+int ps_rtx_gi_shade = 7; // RTX: 1 no flat weather fill where per-pixel GI is valid, 2 SHaRC short segments traced on, 4 NRD GI keeps contact detail (smaller prepass/blur)
+float ps_rtx_gi_ambient = 0.5f; // share of the engine flat ambient kept under rt_gi 1 (less flat fill in dark rooms)
 int ps_rtx_refl = 1; // glossy ray traced reflections (independent of SSS SSR)
 int ps_rtx_refl_half = 0; // full resolution (0) by default for crisp reflections; half (1) optional
 float ps_rtx_refl_max_roughness = 0.75f; // roughness threshold above which cheap cubemap fallback is kept
@@ -88,12 +96,32 @@ int ps_rtx_refl_water = 1; // ray traced water reflections in place of the SSS w
 int ps_rtx_refl_water_half = 0; // water reflection rays at half resolution
 float ps_rtx_refl_water_intensity = 1.0f; // multiplier of the water reflection's Fresnel weight (1 = as SSS)
 float ps_rtx_refl_water_distort = 1.0f; // how far the waves offset the reflection lookup (1 = as SSS)
-float ps_rtx_refl_water_soft = 1.0f; // 0 sharp traced reflection .. 1 SSS look (blur by its perlin, its vibrance)
+float ps_rtx_refl_water_soft = 0.5f; // 0 sharp traced reflection .. 1 SSS look (blur by its perlin, its vibrance)
 int ps_rtx_ao = 1; // ray traced ambient occlusion (replaces phase_ssfx_ao)
 int ps_rtx_ao_half = 0; // full res for grass detail. half-res trace + bilateral upsample (1) or full-res (0)
 int ps_rtx_ao_rays = 2; // 2 rays. cosine-weighted hemisphere rays per pixel
 float ps_rtx_ao_radius = 1.25f; // AO ray length (m)
 float ps_rtx_ao_intensity = 2.0f; // stronger. AO contrast exponent
+int ps_rtx_fog_debug = 0; // RTX: 1 T, 2 S, 3 locals, 4 visibility, 5 history, 6 light-path T, 20 GPU tests
+int ps_rtx_fog_fixes = 255; // RTX: independent diagnostic bypass bits
+float ps_rtx_fog_phase_g = 0.5f;
+float ps_rtx_fog_torch = 0.25f; // RTX: direct player-light scattering only, never extinction or surface lighting
+int ps_rtx_fog_denoiser = 0; // RTX: legacy surface-atlas experiment, diagnostic bypass only
+int ps_rtx_fog_lights = 1; // RTX: local lights replace raster volumetric cones
+float ps_rtx_fog_density = 0.1f; // RTX: multiplier of the medium's optical depth (1: the weather's visibility)
+float ps_rtx_fog_lights_gain = 0.32f; // ~1/pi undoes the E = pi*C injection for lamps only, back to the earlier lamp brightness in fog; sun/moon keep pi
+int ps_rtx_fog = 1; // the SSS fog's colour lit through the ray traced sun visibility grid (amount stays the weather's)
+float ps_rtx_fog_sun = 0.3f; // strength of the sunlight scattered in the fog
+float ps_rtx_fog_tint = 0.5f; // share of the weather fog colour's hue in the fog's light
+float ps_rtx_fog_bright = 0.2f; // overall brightness of the fog's light
+int ps_rtx_fog_shafts = 1; // the volumetric sun shafts are integrated in the fog's march (0: Atmospherics marches the grid ) // how much darker the fog is where the sun is blocked (scaled by the sun's share of daylight)
+float ps_rtx_foliage_glow = 0.f; // strength of the sunlight seen through a leaf toward the camera
+int ps_rtx_foliage_trans = 1; // leaves and grass let part of the sun through in the ray traced shadows
+float ps_rtx_foliage_trans_tree = 0.3f; // RTX: canopy shadows on non-foliage
+float ps_rtx_foliage_trans_grass = 0.1f; // RTX: grass shadows on non-foliage
+float ps_rtx_foliage_trans_self = 0.95f; // RTX: light reaching a foliage receiver
+int ps_rtx_sun_vol = 1; // volumetric sun shafts read a ray traced visibility grid under rt_sun 1
+float ps_rtx_ao_gi = 0.25f; // share of RTAO where per-pixel GI is valid (GI already shadows corners; 1 darkened them twice)
 
 extern int ps_ssfx_is_underground;
 extern Fvector4 ps_ssfx_terrain_offset;
@@ -144,6 +172,8 @@ namespace
 	const UINT kGeomUvShort = 1u << 6;
 	const UINT kGeomUvF16 = 1u << 7;
 	const UINT kGeomTerrain = 1u << 8; // pad/mat_id/alpha_ref bits carry the mask and 4 detail texture indices
+	const UINT kGeomHasBump = 1u << 9; // RTX: pad = heap index of s_bump (gloss in .r); non-terrain only
+	const UINT kGeomHasXmtl = 1u << 10; // RTX: mat_id = xmaterial (float) of the base texture, as the raster L_material.w
 
 	// X-Ray's row vectors: world = p * M; DXR's 3x4 is world = T * p, so T is M transposed
 	void write_instance_xform(D3D12_RAYTRACING_INSTANCE_DESC& d, const Fmatrix& m)
@@ -620,8 +650,12 @@ namespace
 		float cos_half;
 		float color[3];
 		float cos_full;
+		float haze;
+		float haze_range;
+		u32 player;
+		u32 gi_enabled;
 	};
-	static_assert(sizeof(GILightGPU) == 48, "GILightGPU must match GILight in rt_common.hlsli");
+	static_assert(sizeof(GILightGPU) == 64, "GILightGPU must match GILight in rt_common.hlsli");
 	const u32 kGILightsMax = 64;
 
 	struct GIProbeTask
@@ -1266,6 +1300,44 @@ namespace
 		return false;
 	}
 
+	// RTX: the legacy material of a non-terrain geometry for the reflection hits (docs/research/material_inputs.md):
+	// the bump texture (s_bump: gloss in .r, tangent normal in .wzy) and xmaterial of the base texture, which the raster
+	// passes in L_material.w (r4.h apply_lmaterial) and Atmospherics turns into roughness, F0 and metalness.
+	void fill_legacy_material(const ref_shader& sh, CTexture* base, GeomInfo& gi)
+	{
+		const float mtl = base ? base->m_material : 1.f;
+		const float xmtl = (mtl < 5.f) ? (mtl + .5f) / 4.f : mtl;
+		memcpy(&gi.mat_id, &xmtl, sizeof(float));
+		gi.flags |= kGeomHasXmtl;
+		if (!sh._get())
+			return;
+		for (u32 ei = 0; ei < 2; ++ei)
+		{
+			if (!sh->E[ei]._get() || sh->E[ei]->passes.empty())
+				continue;
+			const SPass* pass = &*sh->E[ei]->passes[0];
+			if (!pass->T._get())
+				continue;
+			for (const auto& slot : *pass->T)
+			{
+				CTexture* tx = slot.second._get();
+				LPCSTR name = tx ? *tx->cName : nullptr;
+				if (!name || name[0] == '$' || strstr(name, "detail\\") || strchr(name, '#'))
+					continue;
+				const size_t len = strlen(name);
+				if (len < 5 || strcmp(name + len - 5, "_bump"))
+					continue;
+				u32 idx;
+				if (scene_tex_srv(tx, false, idx) == 0)
+				{
+					gi.pad = idx;
+					gi.flags |= kGeomHasBump;
+				}
+				return;
+			}
+		}
+	}
+
 	// Fill GeomInfo for a static/tree/rigid visual; returns reason (0 = full mat ok, >0 = missing material)
 	u32 build_visual_geom_info(const ref_shader& sh, const IRender_Mesh* mesh, u32 ibase, const VBInfo& vi,
 	                           float short_uv_scale, u32 extra_flags, bool alpha_test, bool skip_wind, GeomInfo& gi)
@@ -1303,6 +1375,8 @@ namespace
 			gi.flags |= kGeomAlphaTest;
 		else if (extra_flags == 0u)
 			fill_terrain_layers(sh, gi);
+		if ((gi.flags & kGeomTerrain) == 0u)
+			fill_legacy_material(sh, tex, gi);
 		return 0;
 	}
 
@@ -2615,7 +2689,7 @@ namespace
 		return j;
 	}
 
-	void common_constants(float* c, u32 w, u32 h, u32 mode)
+	void common_constants(float* c, u32 w, u32 h, u32 mode, Fmatrix* view_proj = nullptr)
 	{
 		using namespace DirectX;
 		XMMATRIX vp = XMLoadFloat4x4(reinterpret_cast<const XMFLOAT4X4*>(&Device.mFullTransform));
@@ -2627,6 +2701,7 @@ namespace
 			const XMMATRIX tj = XMMatrixSet(1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, jit.x, jit.y, 0.f, 1.f);
 			vp = XMMatrixMultiply(vp, tj);
 		}
+		if (view_proj) XMStoreFloat4x4(reinterpret_cast<XMFLOAT4X4*>(view_proj), vp);
 		XMMATRIX inv = XMMatrixInverse(nullptr, vp);
 		XMStoreFloat4x4(reinterpret_cast<XMFLOAT4X4*>(c), inv);
 		c[16] = Device.vCameraPosition.x;
@@ -2926,7 +3001,7 @@ namespace
 			const u32 type = L->flags.type;
 			if (type != IRender_Light::POINT && type != IRender_Light::SPOT)
 				continue;
-			if (!ps_rtx_gi_lights_player && L->sss_is_playerlight)
+			if (!ps_rtx_gi_lights_player && !ps_rtx_fog_lights && L->sss_is_playerlight)
 				continue;
 			const float lum = _max(L->color.r, _max(L->color.g, L->color.b));
 			if (lum <= 0.01f)
@@ -2938,7 +3013,7 @@ namespace
 			s_cand.push_back({ L, score });
 		}
 		std::sort(s_cand.begin(), s_cand.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
-		const u32 cap = u32(_max(0, _min(ps_rtx_gi_lights_max, int(kGILightsMax))));
+		const u32 cap = ps_rtx_fog_lights ? kGILightsMax : u32(_max(0, _min(ps_rtx_gi_lights_max, int(kGILightsMax))));
 		const u32 n = _min(cap, u32(s_cand.size()));
 		s_gi_lights_prev.clear();
 		for (u32 i = 0; i < n; ++i)
@@ -2963,6 +3038,15 @@ namespace
 				g.cos_full = -3.f;
 			}
 			g.color[0] = L->color.r; g.color[1] = L->color.g; g.color[2] = L->color.b;
+			// RTX: SSS distance fade is an input, evaluated here before raster accumulation can mutate it.
+			const float fade = ps_ssfx_volumetric.x > 0.f ? ps_ssfx_volumetric.y * (1.f - _min(_max((cam.distance_to(L->position) - 20.f) * 0.01f, 0.f), 1.f)) : L->m_volumetric_intensity;
+			g.haze = L->flags.bVolumetric ? _max(fade, 0.f) : 0.f;
+			g.haze_range = _max(0.f, _min(L->m_volumetric_distance, 1.f));
+			// RTX: the player's own torch (GAMMA: headlamp spot flagged by SSS + its omni beside the camera), as the
+			// RT light shadows tell it (light_shadows): no new game-side flag, the engine already knows these.
+			g.player = (L->sss_is_playerlight || cam.distance_to(L->position) < 1.5f) ? 1u : 0u;
+			g.gi_enabled = ps_rtx_gi_lights && i < u32(_max(ps_rtx_gi_lights_max, 0)) && (ps_rtx_gi_lights_player || !L->sss_is_playerlight) ? 1u : 0u;
+
 		}
 		return n;
 	}
@@ -3334,11 +3418,22 @@ namespace
 			ec.sun_color_lin[0] = srgb_to_linear_ch(sun_light->color.r);
 			ec.sun_color_lin[1] = srgb_to_linear_ch(sun_light->color.g);
 			ec.sun_color_lin[2] = srgb_to_linear_ch(sun_light->color.b);
+			// RTX: Atmospherics' roughpow reads Ldynamic_color.w, which combine_1 sets to this (phase_combine sunclr.w)
+			const float sun_spec = u_diffuse2s(sun_light->color.r, sun_light->color.g, sun_light->color.b);
+			memcpy(&ec.env_pad0[0], &sun_spec, sizeof(float));
 		}
 		else
 		{
 			ec.to_sun[1] = 1.f;
 		}
+		{
+			// RTX: three UNORM10 shares plus the enable bit in the existing DWORD; keep the EnvCB ABI.
+			const auto quantize = [](float v) -> u32 { return u32(_max(0.f, _min(v, 0.95f)) * 1023.f + 0.5f); };
+			ec.env_pad0[1] = ps_rtx_foliage_trans ? (1u << 30u) | quantize(ps_rtx_foliage_trans_tree) |
+			    (quantize(ps_rtx_foliage_trans_grass) << 10u) | (quantize(ps_rtx_foliage_trans_self) << 20u) : 0u;
+		}
+		ec.env_pad0[2] = u32(ps_rtx_fog_phase_g * 1024.f + 0.5f) |
+		    (u32(ps_rtx_fog_torch * 256.f + 0.5f) << 10u) | (u32(ps_rtx_fog_debug) << 19u) | (u32(ps_rtx_fog_fixes) << 24u);
 		ec.sun_max_dist = ps_rtx_sun_bias.z;
 		ec.sun_shadow_bias = ps_rtx_sun_bias.x;
 		ec.sun_depth_bias = ps_rtx_sun_bias.y;
@@ -3363,8 +3458,8 @@ namespace
 		ec.ao_srv = ao_out_srv_index();
 		ec.gi_cam[0] = Device.vCameraPosition.x; ec.gi_cam[1] = Device.vCameraPosition.y; ec.gi_cam[2] = Device.vCameraPosition.z;
 		ec.gi_lights_srv = 0xFFFFFFFFu;
-		ec.gi_lights_scale = 1.f;
-		if (ps_rtx_gi_lights && ensure_gi_lights_buf())
+		ec.gi_lights_scale = ps_rtx_gi_lights ? 1.f : 0.f;
+		if ((ps_rtx_gi_lights || ps_rtx_fog_lights) && ensure_gi_lights_buf())
 		{
 			// gathered once per frame into this frame's ring slot (the ring keeps frames in flight intact)
 			if (s_gi_lights_frame != Device.dwFrame)
@@ -3558,8 +3653,8 @@ namespace
 		    wet, refl_pct, s_dyn_stats.refl_ms[0] + s_dyn_stats.refl_ms[1] + s_dyn_stats.refl_ms[2],
 		    s_dyn_stats.refl_ms[0], s_dyn_stats.refl_ms[1], s_dyn_stats.refl_ms[2],
 		    s_dyn_stats.refl_ssr_skipped);
-		Msg("* RTX: ao (rt_ao %d): %s (%s, rays %d, radius %.2f m, int %.2f, GPU %.3f ms [trace %.3f, temp %.3f, spat %.3f], ssfx_ao skipped %u frames)",
-		    ps_rtx_ao, ao_active() ? "on" : "off", ps_rtx_ao_half ? "half" : "full", ps_rtx_ao_rays, ps_rtx_ao_radius, ps_rtx_ao_intensity,
+		Msg("* RTX: ao (rt_ao %d): %s (%s, rays %d, radius %.2f m, int %.2f, gi %.2f, GPU %.3f ms [trace %.3f, temp %.3f, spat %.3f], ssfx_ao skipped %u frames)",
+		    ps_rtx_ao, ao_active() ? "on" : "off", ps_rtx_ao_half ? "half" : "full", ps_rtx_ao_rays, ps_rtx_ao_radius, ps_rtx_ao_intensity, ps_rtx_ao_gi,
 		    s_dyn_stats.ao_ms[0] + s_dyn_stats.ao_ms[1] + s_dyn_stats.ao_ms[2],
 		    s_dyn_stats.ao_ms[0], s_dyn_stats.ao_ms[1], s_dyn_stats.ao_ms[2],
 		    s_dyn_stats.ao_ssfx_skipped);
@@ -3606,6 +3701,7 @@ namespace
 		{
 			entry.reason = build_visual_geom_info(V->shader, mesh, ibase, vi, uv_scale, extra_flags, false, false, entry.gi);
 			entry.ok = (entry.reason == 0);
+
 		}
 		if (!entry.ok)
 			nomat_cnt++;
@@ -3778,6 +3874,12 @@ namespace
 		};
 
 		auto add_mesh = [&](dxRender_Visual* V, bool allow_fast, const Fmatrix& xform) {
+			// RTX: glow\* shaders are not surfaces: lamp halos and the engine's invisible "ghost" boxes around stashes
+			// (glow_ghost, 12 triangles). The raster never shows them; opaque in the RT scene they hid the stash under a
+			// "GLOW TRANS" placeholder (its bounce coloured the walls red), cast shadows and blocked GI rays.
+			if (CTexture* gt = find_base_texture(V->shader, false))
+				if (!strnicmp(*gt->cName, "glow\\", 5))
+					return;
 			const IRender_Mesh* mesh = nullptr;
 			u32 ibase = 0, icount = 0;
 			if (!dyn_mesh_range(V, allow_fast, mesh, ibase, icount))
@@ -7559,6 +7661,965 @@ bool ao(CRenderTarget* t)
 	return true;
 }
 
+//-------------------------------------------------------------------------------------------------------------------
+// RTX: sun visibility for the volumetric sun shafts. Under rt_sun 1 the sun's cascaded shadow maps are not drawn,
+// and Atmospherics' accum_volumetric_sun.ps marched through them: the shafts were lost. rt_sun_vol.hlsl traces one
+// shadow ray per froxel of a camera-aligned grid (160x90x64, exponential slices 0.5..200 m) with temporal accumulation;
+// the patched shader reads $user$rtx_vol (2D atlas of the slices) instead of the shadow map.
+
+namespace
+{
+	const char* kVolTexName = "$user$rtx_vol";
+	const u32 kVolX = 160, kVolY = 90, kVolZ = 64, kVolTiles = 8; // match rt_sun_vol.hlsl
+	ID3D12PipelineState* s_vol_pso = nullptr;
+	bool s_vol_failed = false;
+	ID3DTexture2D* s_vol_tex[2] = {};
+	D3D12_CPU_DESCRIPTOR_HANDLE s_vol_uav_cpu[2] = {};
+	D3D12_GPU_DESCRIPTOR_HANDLE s_vol_uav_gpu[2] = {};
+	StaticView s_vol_srv[2] = {};
+	bool s_vol_alloc = false;
+	ref_texture s_vol_ref;
+	u32 s_vol_idx = 0;
+	u32 s_vol_frame = 0;
+	u32 s_vol_last_frame = 0;
+	bool s_vol_active = false;
+	bool s_vol_reset = true;
+	Fmatrix s_vol_prev_vp = Fidentity;
+	Fvector s_vol_prev_pos = { 0.f, 0.f, 0.f };
+	Fvector s_vol_prev_sun = { 0.f, 1.f, 0.f };
+
+	void release_vol_all()
+	{
+		if (s_vol_ref._get())
+			s_vol_ref->surface_set(nullptr);
+		s_vol_ref = nullptr;
+		for (int i = 0; i < 2; ++i)
+			safe_release(s_vol_tex[i]);
+		if (s_vol_alloc && HW.pContext)
+			for (int i = 0; i < 2; ++i)
+			{
+				HW.pContext->FreeStaticDescriptor(s_vol_uav_cpu[i]);
+				HW.pContext->FreeStaticDescriptor(s_vol_srv[i].cpu);
+			}
+		s_vol_alloc = false;
+		s_vol_active = false;
+		s_vol_reset = true;
+		s_vol_last_frame = 0;
+	}
+
+	bool ensure_vol_resources()
+	{
+		if (s_vol_tex[0] && s_vol_tex[1])
+			return true;
+		ID3D12Device* dev = HW.pDevice->Native();
+		if (!s_vol_alloc)
+		{
+			for (int i = 0; i < 2; ++i)
+				if (!HW.pContext->AllocStaticDescriptor(&s_vol_uav_cpu[i], &s_vol_uav_gpu[i]) || !alloc_view(s_vol_srv[i]))
+					return false;
+			s_vol_alloc = true;
+		}
+		for (int i = 0; i < 2; ++i)
+		{
+			D3D11_TEXTURE2D_DESC d = {};
+			d.Width = kVolX * kVolTiles; d.Height = kVolY * kVolTiles; d.MipLevels = d.ArraySize = 1;
+			d.Format = DXGI_FORMAT_R16_FLOAT;
+			d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT;
+			d.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
+			if (FAILED(HW.pDevice->CreateTexture2D(&d, nullptr, &s_vol_tex[i])))
+			{
+				release_vol_all();
+				return false;
+			}
+			D3D12_UNORDERED_ACCESS_VIEW_DESC u = {};
+			u.Format = DXGI_FORMAT_R16_FLOAT;
+			u.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+			dev->CreateUnorderedAccessView(s_vol_tex[i]->Native(), nullptr, &u, s_vol_uav_cpu[i]);
+			D3D12_SHADER_RESOURCE_VIEW_DESC sv = {};
+			sv.Format = DXGI_FORMAT_R16_FLOAT;
+			sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+			sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+			sv.Texture2D.MipLevels = 1;
+			dev->CreateShaderResourceView(s_vol_tex[i]->Native(), &sv, s_vol_srv[i].cpu);
+		}
+		s_vol_reset = true;
+		return true;
+	}
+}
+
+bool sun_vol_active()
+{
+	return s_vol_active;
+}
+
+void sun_volume(CRenderTarget* t)
+{
+	s_vol_active = false;
+	if (!t || Device.m_SecondViewport.IsSVPFrame())
+		return;
+	if (!ps_rtx_enable || !s_scene.ready || !s_scene.tlas ||
+	    (!ps_rtx_fog && (!ps_rtx_sun_vol || !s_sun_active ||
+	    !(ps_sunshafts_mode == R2SS_VOLUMETRIC || ps_sunshafts_mode == R2SS_COMBINE_SUNSHAFTS))) || !RImplementation.o.advancedpp)
+	{
+		s_vol_reset = true;
+		return;
+	}
+	if (!check_device()) return;
+	update_frame_scene(); // RTX: the night medium also needs current dynamic occluders
+	if (!create_pipeline(L"rt_sun_vol.hlsl", s_vol_pso, s_vol_failed) || !ensure_vol_resources())
+		return;
+
+	light* sun_light = (light*)RImplementation.Lights.sun_adapted._get();
+	Fvector to_sun = sun_light ? sun_light->direction : Fvector().set(0.f, -1.f, 0.f);
+	to_sun.invert().normalize();
+	const u32 max_gap = u32(_max(2, int(Device.m_SecondViewport.GetSVPFrameDelay()) + 1));
+	const bool reset = s_vol_reset || Device.dwPrecacheFrame != 0 || s_vol_last_frame == 0 ||
+	                   (Device.dwFrame - s_vol_last_frame > max_gap) || to_sun.dotproduct(s_vol_prev_sun) < 0.9999f ||
+	                   Device.vCameraPosition.distance_to(s_vol_prev_pos) > 10.f;
+
+	const u32 curr = s_vol_idx & 1u, prev = curr ^ 1u;
+	std::array<float, kConstants> c = {};
+	common_constants(c.data(), kVolX, kVolY, s_vol_frame++);
+	u32* cu = reinterpret_cast<u32*>(c.data());
+	cu[23] = kMaskStatic | (ps_rtx_trees ? kMaskTrees : 0) | (ps_rtx_dyn ? kMaskDyn : 0); // grass blades are too thin for shafts
+	cu[27] = reset ? 0xFFFFFFFFu : s_vol_srv[prev].index;
+	memcpy(c.data() + 28, &s_vol_prev_vp, sizeof(Fmatrix));
+	c[44] = s_vol_prev_pos.x; c[45] = s_vol_prev_pos.y; c[46] = s_vol_prev_pos.z;
+	cu[47] = reset ? 1u : 0u;
+
+	std::vector<Read> reads;
+	scene_reads(reads, true);
+	const D3D12_GPU_VIRTUAL_ADDRESS env_va = update_env_constants(reads, true);
+	if (!env_va)
+		return;
+
+	dx12::Resource* out_res = s_vol_tex[curr];
+	dx12::Resource* hist_res = s_vol_tex[prev];
+	ID3D12PipelineState* pso = s_vol_pso;
+	ID3D12RootSignature* root = s_root;
+	ID3D12Resource* tlas = s_scene.tlas;
+	ID3D12DescriptorHeap* heap = HW.pContext->ShaderVisibleHeap();
+	const D3D12_GPU_VIRTUAL_ADDRESS geom_va = s_scene.geom_base_buf ? s_scene.geom_base_buf->GetGPUVirtualAddress() : 0;
+	const D3D12_GPU_DESCRIPTOR_HANDLE uav = s_vol_uav_gpu[curr];
+	const D3D12_GPU_DESCRIPTOR_HANDLE pos_gpu = s_pos_gpu;
+	const bool has_pos = s_pos_gpu.ptr != 0;
+
+	RCache.OnFrameEnd();
+	HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
+		for (const Read& x : reads)
+			r.Transition(x.res, x.state);
+		r.Transition(hist_res, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		r.Transition(out_res, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		ID3D12GraphicsCommandList* l = r.List();
+		l->SetDescriptorHeaps(1, &heap);
+		l->SetComputeRootSignature(root);
+		l->SetPipelineState(pso);
+		l->SetComputeRoot32BitConstants(0, kConstants, c.data(), 0);
+		l->SetComputeRootShaderResourceView(1, tlas->GetGPUVirtualAddress());
+		l->SetComputeRootDescriptorTable(2, uav);
+		if (has_pos)
+			l->SetComputeRootDescriptorTable(3, pos_gpu);
+		l->SetComputeRootShaderResourceView(4, geom_va);
+		l->SetComputeRootConstantBufferView(5, env_va);
+		l->Dispatch((kVolX + 7) / 8, (kVolY + 7) / 8, kVolZ);
+		r.Transition(out_res, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+	});
+	RCache.OnFrameEnd();
+
+	if (!s_vol_ref._get())
+		s_vol_ref = DEV->_CreateTexture(kVolTexName);
+	s_vol_ref->surface_set(s_vol_tex[curr]);
+
+	s_vol_prev_vp = Device.mFullTransform;
+	s_vol_prev_pos = Device.vCameraPosition;
+	s_vol_prev_sun = to_sun;
+	s_vol_last_frame = Device.dwFrame;
+	s_vol_reset = false;
+	s_vol_idx ^= 1u;
+	s_vol_active = true;
+}
+
+// accum_direct_volumetric: s_rtx_vol is not in the pass's texture list (its script lives in the game's .db), so the
+// texture goes into the list at the sampler slot the compiled shader reports; rtx_vol.x tells the shader to use it
+void sun_volume_bind(ShaderElement* E)
+{
+	if (!E || E->passes.empty())
+		return;
+	SPass* pass = &*E->passes[0];
+	if (pass->constants._get() && pass->T._get())
+	{
+		ref_constant C = pass->constants->get("s_rtx_vol");
+		if (C._get() && C->type == RC_dx10texture)
+		{
+			const u32 stage = C->samp.index;
+			bool found = false;
+			for (auto& slot : *pass->T)
+				if (slot.first == stage)
+					found = true;
+			if (!found)
+				pass->T->push_back(mk_pair(stage, ref_texture(DEV->_CreateTexture(kVolTexName))));
+		}
+	}
+}
+
+void sun_volume_constants()
+{
+	CRT* pos = RImplementation.Target ? RImplementation.Target->rt_Position._get() : nullptr;
+	const float w = pos ? float(pos->dwWidth) : float(Device.dwWidth);
+	const float h = pos ? float(pos->dwHeight) : float(Device.dwHeight);
+	RCache.set_c("rtx_vol", s_vol_active ? 1.f : 0.f, 0.f, 1.f / w, 1.f / h);
+}
+
+
+extern const xr_string kRtxFogDecl; // , defined with the fog below
+// RTX: Atmospherics' accum_volumetric_sun.ps marched through the sun's shadow map, which rt_sun 1 does not draw.
+// While rtx_vol.x is 1 (sun_volume traced the grid this frame) the visibility of each step and the shadow-edge test
+// read $user$rtx_vol (rt_sun_vol.hlsl); otherwise the shader runs as written. Everything else (steps, edge weighting,
+// phase, colour, weather gain) stays Atmospherics'.
+bool patch_sun_vol_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched)
+{
+	LPCSTR base = file;
+	for (LPCSTR p = file; *p; ++p)
+		if (*p == '\\' || *p == '/')
+			base = p + 1;
+	if (stricmp(base, "accum_volumetric_sun.ps"))
+		return false;
+	xr_string text(data, size);
+	if (text.find("rtx_vol") != xr_string::npos)
+		return false;
+	auto rep = [&](const char* a, const char* b) -> bool {
+		const size_t at = text.find(a);
+		if (at == xr_string::npos)
+			return false;
+		text.replace(at, strlen(a), b);
+		return true;
+	};
+	const char* hdr =
+	    "#include \"shadow.h\"\n"
+	    "Texture2D<float> s_rtx_vol;\n"
+	    "uniform float4 rtx_vol; // x: 1 the ray traced sun visibility grid replaces the shadow map (r4_rtx ); zw: 1 / render size\n"
+	    "static const float2 rtx_vol_dims = float2(160.0f, 90.0f); // rt_sun_vol.hlsl kVolX, kVolY; 64 slices in 8x8 tiles\n"
+	    "float rtx_vol_tile(float2 xy, float z)\n"
+	    "{\n"
+	    "    float2 c = clamp(xy, 0.5f, rtx_vol_dims - 0.5f);\n"
+	    "    float2 tile = float2(fmod(z, 8.0f), floor(z / 8.0f)) * rtx_vol_dims;\n"
+	    "    return s_rtx_vol.SampleLevel(smp_linear, (tile + c) / (rtx_vol_dims * 8.0f), 0);\n"
+	    "}\n"
+	    "float rtx_vol_vis(float2 uv, float d) // d: distance along the view ray, slices 0.5 * 400^(s/64) m\n"
+	    "{\n"
+	    "    float s = clamp(log2(max(d, 0.5f) / 0.5f) / log2(400.0f) * 64.0f - 0.5f, 0.0f, 63.0f);\n"
+	    "    float z0 = floor(s);\n"
+	    "    float2 xy = uv * rtx_vol_dims;\n"
+	    "    return lerp(rtx_vol_tile(xy, z0), rtx_vol_tile(xy, min(z0 + 1.0f, 63.0f)), s - z0);\n"
+	    "}\n"
+	    "void rtx_vol_minmax(float2 uv, float d, float vc, out float vmin, out float vmax)\n"
+	    "{\n"
+	    "    float2 o = 1.5f / rtx_vol_dims;\n"
+	    "    float v1 = rtx_vol_vis(uv + float2(o.x, 0.0f), d), v2 = rtx_vol_vis(uv - float2(o.x, 0.0f), d);\n"
+	    "    float v3 = rtx_vol_vis(uv + float2(0.0f, o.y), d), v4 = rtx_vol_vis(uv - float2(0.0f, o.y), d);\n"
+	    "    vmin = min(min(v1, v2), min(min(v3, v4), vc));\n"
+	    "    vmax = max(max(v1, v2), max(max(v3, v4), vc));\n"
+	    "}\n"
+	    "Texture2D<float2> s_rtx_haze;\n"
+	    "float2 rtx_haze_tap(float2 xy, float z)\n"
+	    "{\n"
+	    "    float2 c = clamp(xy, 0.5f, rtx_vol_dims - 0.5f);\n"
+	    "    float2 tile = float2(fmod(z, 8.0f), floor(z / 8.0f)) * rtx_vol_dims;\n"
+	    "    return s_rtx_haze.SampleLevel(smp_linear, (tile + c) / (rtx_vol_dims * 8.0f), 0);\n"
+	    "}\n"
+	    "float2 rtx_haze_at(float2 uv, float d) // integrals up to d along the view ray (slices store their far end)\n"
+	    "{\n"
+	    "    float s = clamp(log2(max(d, 0.5f) / 0.5f) / log2(400.0f) * 64.0f - 1.0f, 0.0f, 63.0f);\n"
+	    "    float z0 = floor(s);\n"
+	    "    float2 xy = uv * rtx_vol_dims;\n"
+	    "    return lerp(rtx_haze_tap(xy, z0), rtx_haze_tap(xy, min(z0 + 1.0f, 63.0f)), s - z0);\n"
+	    "}\n";
+	u32 n = 0;
+	const xr_string hdr_all = xr_string(hdr) + kRtxFogDecl +
+	                          "bool rtx_haze_on() { return rtx_fog.x > 0.5f && rtx_fog.y > 0.5f && rtx_vol.x > 0.5f; }\n";
+	n += rep("#include \"shadow.h\"\n", hdr_all.c_str()) ? 1 : 0;
+	n += rep("float3 viewDir = rayZ1 * rcp(lenZ1);", "float3 viewDir = rayZ1 * rcp(lenZ1);\n    float2 _rtx_uv = s.hpos.xy * rtx_vol.zw;") ? 1 : 0;
+	n += rep("if ( cur4.x >= 0.0f && cur4.x <= 1.0f &&", "if ( rtx_vol.x > 0.5f || (cur4.x >= 0.0f && cur4.x <= 1.0f &&") ? 1 : 0;
+	n += rep("cur4.y >= 0.0f && cur4.y <= 1.0f )", "cur4.y >= 0.0f && cur4.y <= 1.0f ))") ? 1 : 0;
+	n += rep("vis = sample_hw_pcf(cur4, float4(0.0f, 0.0f, 0.0f, 0.0f));",
+	         "vis = (rtx_vol.x > 0.5f) ? rtx_vol_vis(_rtx_uv, sampleDist) : sample_hw_pcf(cur4, float4(0.0f, 0.0f, 0.0f, 0.0f));") ? 1 : 0;
+	n += rep("float vmin, vmax;", "float vmin, vmax;\n                if (rtx_vol.x > 0.5f) rtx_vol_minmax(_rtx_uv, sampleDist, vis, vmin, vmax); else {") ? 1 : 0;
+	n += rep("e = saturate((vmax - vmin - kFloor) * kSens);", "}\n                e = saturate((vmax - vmin - kFloor) * kSens);") ? 1 : 0;
+	// RTX: under rt_fog with rt_fog_shafts the integrals come from the fog's march (rt_fog.hlsl, $user$rtx_haze);
+	// the shader's own loop is skipped and only its colour, phase and weather gain apply
+	n += rep("[loop] for (int smp = 0; smp < pa; smp++)", "[loop] for (int smp = 0; smp < (rtx_haze_on() ? 0 : pa); smp++)") ? 1 : 0;
+	n += rep("#if DEBUG_MODE == 2\n", "    if (rtx_haze_on()) { float2 _hz = rtx_haze_at(_rtx_uv, marchDist); scatter = _hz.x; scatterEdge = _hz.y; stepLen = 1.0f; }\n#if DEBUG_MODE == 2\n") ? 1 : 0;
+	if (n != 9)
+	{
+		Msg("! RTX: accum_volumetric_sun.ps not patched (%u of 9 places matched): the sun shafts keep the shadow map", n);
+		return false;
+	}
+	patched.swap(text);
+	Msg("* RTX: accum_volumetric_sun.ps: the sun shafts read the ray traced visibility grid (rtx_vol)");
+	return true;
+}
+//-------------------------------------------------------------------------------------------------------------------
+// RTX: ray traced fog in place of the SSS fog. rt_fog.hlsl lights the weather's fog through the sun visibility
+// grid (same froxels) and writes $user$rtx_fog (rgb scattered fog colour, a transmittance, per slice); the
+// patched screenspace_fog.h (SSFX_HEIGHT_FOG, used by combine_1) takes the pixel's fog colour from it. The amount of fog
+// stays the SSS formula's, so the visibility distance and everything fogged per vertex (water, glass, particles) agree.
+
+namespace
+{
+	u32 denoise_fog_lights(bool reset);
+	void release_fog_denoiser();
+	const u32 kFogX = 320, kFogY = 180; // RTX: resolve small local-light shafts at twice the sun grid resolution
+	const char* kFogTexName = "$user$rtx_fog";
+	ID3D12PipelineState* s_fog_pso = nullptr;
+	bool s_fog_failed = false;
+	ID3DTexture2D* s_fog_tex = nullptr;
+	D3D12_CPU_DESCRIPTOR_HANDLE s_fog_uav_cpu = {};
+	D3D12_GPU_DESCRIPTOR_HANDLE s_fog_uav_gpu = {};
+	bool s_fog_alloc = false;
+	ref_texture s_fog_ref;
+	ID3DTexture2D* s_fog_far_tex = nullptr;
+	StaticView s_fog_far_uav = {};
+	ref_texture s_fog_far_ref;
+	bool s_fog_active = false;
+	// RTX: the sun shafts' integrals along each column (x lit, y edge-weighted), read by accum_volumetric_sun.ps
+	const char* kHazeTexName = "$user$rtx_haze";
+	ID3DTexture2D* s_haze_tex = nullptr;
+	StaticView s_haze_uav = {};
+	bool s_haze_alloc = false;
+	ref_texture s_haze_ref;
+	bool s_haze_active = false;
+
+	// RTX: two histories contain only non-player sources; the third atlas includes the current torch.
+	ID3D12PipelineState* s_fn_pso = nullptr;
+	bool s_fn_failed = false;
+	ID3D12PipelineState* s_fl_pso = nullptr;
+	bool s_fl_failed = false;
+	ID3DTexture2D* s_fl_tex[3] = {};
+	StaticView s_fl_srv[3] = {}, s_fl_uav[3] = {};
+	bool s_fl_alloc = false;
+	bool s_fog_nrd_used = false;
+	u32 s_fl_idx = 0, s_fl_last_frame = 0;
+	Fmatrix s_fl_prev_vp = Fidentity;
+	Fvector s_fl_prev_pos = {0.f, 0.f, 0.f};
+	int s_fl_prev_fixes = -1;
+	float s_fl_prev_g = -1.f, s_fl_prev_torch = -1.f;
+	Fvector s_fl_prev_dir = {0.f,0.f,1.f};
+	u32 s_fl_prev_players = 0;
+
+	void release_fog_lights()
+	{
+		for (int i = 0; i < 3; ++i)
+		{
+			safe_release(s_fl_tex[i]);
+			if (HW.pContext)
+			{
+				if (s_fl_srv[i].cpu.ptr) HW.pContext->FreeStaticDescriptor(s_fl_srv[i].cpu);
+				if (s_fl_uav[i].cpu.ptr) HW.pContext->FreeStaticDescriptor(s_fl_uav[i].cpu);
+			}
+			s_fl_srv[i] = {}; s_fl_uav[i] = {};
+		}
+		s_fl_alloc = false;
+		s_fl_last_frame = 0;
+	}
+
+	bool ensure_fog_lights()
+	{
+		const DXGI_FORMAT history_format = (ps_rtx_fog_fixes & 4) ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R16G16B16A16_FLOAT;
+		if (s_fl_alloc && s_fl_tex[0]->Native()->GetDesc().Format == history_format) return true;
+		if (s_fl_alloc)
+		{
+			HW.pContext->Synchronize(); HW.pDevice->WaitIdle(); release_fog_lights();
+		}
+		for (int i = 0; i < 3; ++i)
+		{
+			D3D11_TEXTURE2D_DESC d = {};
+			d.Width = kFogX * kVolTiles; d.Height = kFogY * kVolTiles;
+			d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+			d.Format = i < 2 ? history_format : DXGI_FORMAT_R16G16B16A16_FLOAT;
+			d.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
+			if (!alloc_view(s_fl_srv[i]) || !alloc_view(s_fl_uav[i]) || FAILED(HW.pDevice->CreateTexture2D(&d, nullptr, &s_fl_tex[i])))
+			{
+				release_fog_lights(); return false;
+			}
+			D3D12_UNORDERED_ACCESS_VIEW_DESC u = {};
+			u.Format = d.Format; u.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+			HW.pDevice->Native()->CreateUnorderedAccessView(s_fl_tex[i]->Native(), nullptr, &u, s_fl_uav[i].cpu);
+			D3D12_SHADER_RESOURCE_VIEW_DESC v = {};
+			v.Format = d.Format; v.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+			v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; v.Texture2D.MipLevels = 1;
+			HW.pDevice->Native()->CreateShaderResourceView(s_fl_tex[i]->Native(), &v, s_fl_srv[i].cpu);
+		}
+		s_fl_alloc = true;
+		return true;
+	}
+
+	bool trace_fog_lights(const std::array<float, kConstants>& fog, const std::vector<Read>& reads, D3D12_GPU_VIRTUAL_ADDRESS env_va)
+	{
+		if (!ps_rtx_fog_lights || !create_pipeline(L"rt_fog_lights.hlsl", s_fl_pso, s_fl_failed) || !ensure_fog_lights())
+		{
+			s_fl_last_frame = 0; return false;
+		}
+		// RTX: fire flicker and NPC torches must not reset every froxel's history every frame.
+		// The shader validates/rescales history against the current unshadowed contribution at that froxel.
+		const bool reset = s_fl_last_frame == 0 || Device.dwFrame - s_fl_last_frame > 3 ||
+		                   Device.dwPrecacheFrame || Device.vCameraPosition.distance_to(s_fl_prev_pos) > 5.f ||
+		                   s_fl_prev_fixes != ps_rtx_fog_fixes || s_fl_prev_g != ps_rtx_fog_phase_g;
+		u32 players = 0;
+		for (u32 i=0; s_gi_lights_ptr && i<s_gi_lights_n; ++i) players += s_gi_lights_ptr[s_env_ring_slot*kGILightsMax+i].player;
+		const bool player_reset = s_fl_prev_torch != ps_rtx_fog_torch || players != s_fl_prev_players || Device.vCameraDirection.dotproduct(s_fl_prev_dir) < 0.999f ||
+		                          Device.vCameraPosition.distance_to(s_fl_prev_pos) > 0.15f;
+		const u32 curr = s_fl_idx & 1u, prev = curr ^ 1u;
+		std::array<float, kConstants> c = {};
+		Fmatrix current_vp;
+		common_constants(c.data(), kFogX, kFogY, Device.dwFrame, &current_vp);
+		u32* cu = reinterpret_cast<u32*>(c.data());
+		c[19] = ps_rtx_fog_density; // RTX: the medium's own density, no SSS height fog
+		cu[20] = s_fl_uav[2].index; c[21] = ps_rtx_fog_lights_gain;
+		cu[23] = kMaskStatic | (ps_rtx_trees ? kMaskTrees : 0) | (ps_rtx_dyn ? kMaskDyn : 0);
+		c[24] = fog[28]; c[25] = fog[31]; c[26] = 0.f; // RTX: no SSS height
+		cu[27] = reset ? 0xFFFFFFFFu : s_fl_srv[prev].index;
+		memcpy(c.data() + 28, &s_fl_prev_vp, sizeof(Fmatrix));
+		c[44] = s_fl_prev_pos.x; c[45] = s_fl_prev_pos.y; c[46] = s_fl_prev_pos.z;
+		cu[47] = (reset ? 1u : 0u) | ((player_reset && (ps_rtx_fog_fixes & 4)) ? 2u : 0u);
+		dx12::Resource* hist = s_fl_tex[prev]; dx12::Resource* out = s_fl_tex[curr]; dx12::Resource* combined = s_fl_tex[2];
+		ID3D12PipelineState* pso = s_fl_pso;
+		ID3D12RootSignature* root = s_root;
+		ID3D12Resource* tlas = s_scene.tlas;
+		ID3D12DescriptorHeap* heap = HW.pContext->ShaderVisibleHeap();
+		const auto geom = s_scene.geom_base_buf->GetGPUVirtualAddress();
+		auto uav = HW.pContext->ShaderVisibleHeap()->GetGPUDescriptorHandleForHeapStart();
+		uav.ptr += u64(s_fl_uav[curr].index) * HW.pDevice->Native()->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+		RCache.OnFrameEnd();
+		HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
+			for (const Read& x : reads) r.Transition(x.res, x.state);
+			r.Transition(hist, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+			r.Transition(out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			r.Transition(combined, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			auto* l = r.List();
+			l->SetDescriptorHeaps(1, &heap); l->SetComputeRootSignature(root); l->SetPipelineState(pso);
+			l->SetComputeRoot32BitConstants(0, kConstants, c.data(), 0);
+			l->SetComputeRootShaderResourceView(1, tlas->GetGPUVirtualAddress());
+			l->SetComputeRootDescriptorTable(2, uav);
+			l->SetComputeRootShaderResourceView(4, geom); l->SetComputeRootConstantBufferView(5, env_va);
+			l->Dispatch((kFogX + 7) / 8, (kFogY + 7) / 8, kVolZ);
+			r.Transition(out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+			r.Transition(combined, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		});
+		RCache.OnFrameEnd();
+		s_fl_prev_vp = current_vp; s_fl_prev_pos = Device.vCameraPosition;
+		s_fl_last_frame = Device.dwFrame; s_fl_idx ^= 1u;
+		s_fl_prev_fixes = ps_rtx_fog_fixes; s_fl_prev_g = ps_rtx_fog_phase_g; s_fl_prev_torch = ps_rtx_fog_torch;
+		s_fl_prev_dir = Device.vCameraDirection; s_fl_prev_players = players;
+		return true;
+	}
+
+	void release_fog_all()
+	{
+		release_fog_denoiser();
+		s_fog_nrd_used = false;
+		release_fog_lights();
+		if (s_fog_far_ref._get()) s_fog_far_ref->surface_set(nullptr);
+		s_fog_far_ref = nullptr;
+		safe_release(s_fog_far_tex);
+		if (s_fog_far_uav.cpu.ptr && HW.pContext) HW.pContext->FreeStaticDescriptor(s_fog_far_uav.cpu);
+		s_fog_far_uav = {};
+		if (s_fog_ref._get())
+			s_fog_ref->surface_set(nullptr);
+		s_fog_ref = nullptr;
+		safe_release(s_fog_tex);
+		if (s_fog_alloc && HW.pContext)
+			HW.pContext->FreeStaticDescriptor(s_fog_uav_cpu);
+		s_fog_alloc = false;
+		s_fog_active = false;
+		if (s_haze_ref._get())
+			s_haze_ref->surface_set(nullptr);
+		s_haze_ref = nullptr;
+		safe_release(s_haze_tex);
+		if (s_haze_alloc && HW.pContext)
+			HW.pContext->FreeStaticDescriptor(s_haze_uav.cpu);
+		s_haze_alloc = false;
+		s_haze_active = false;
+	}
+
+	// Explicit diagnostic only: submit, wait, then read the actual FP32 GPU results.
+	// Never infer a passed numerical test from shader compilation or a CPU reimplementation.
+	void validate_fog_transport()
+	{
+		static bool latched = false;
+		if (ps_rtx_fog_debug != 20) { latched = false; return; }
+		if (latched) return;
+		latched = true;
+		ID3D12PipelineState* test_pso = nullptr; bool failed = false;
+		if (!create_pipeline(L"rt_fog_validate.hlsl", test_pso, failed)) return;
+		ID3DTexture2D* output = nullptr; StaticView view = {};
+		D3D11_TEXTURE2D_DESC d = {};
+		d.Width = 32; d.Height = d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+		d.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; d.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+		if (FAILED(HW.pDevice->CreateTexture2D(&d, nullptr, &output)) || !alloc_view(view))
+		{ safe_release(output); safe_release(test_pso); return; }
+		D3D12_UNORDERED_ACCESS_VIEW_DESC u = {}; u.Format = d.Format; u.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+		auto* dev = HW.pDevice->Native();
+		dev->CreateUnorderedAccessView(output->Native(), nullptr, &u, view.cpu);
+		auto desc = output->Native()->GetDesc();
+		D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp = {}; u64 bytes = 0;
+		dev->GetCopyableFootprints(&desc, 0, 1, 0, &fp, nullptr, nullptr, &bytes);
+		auto* rb = create_buffer(bytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+		if (rb)
+		{
+			auto* heap = HW.pContext->ShaderVisibleHeap(); auto gpu = heap->GetGPUDescriptorHandleForHeapStart();
+			gpu.ptr += u64(view.index) * dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+			auto* root = s_root;
+			RCache.OnFrameEnd();
+			HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
+				r.Transition(output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+				auto* l = r.List(); l->SetDescriptorHeaps(1, &heap); l->SetComputeRootSignature(root);
+				l->SetPipelineState(test_pso); l->SetComputeRootDescriptorTable(2, gpu); l->Dispatch(1,1,1);
+				r.Transition(output, D3D12_RESOURCE_STATE_COPY_SOURCE);
+				D3D12_TEXTURE_COPY_LOCATION src = {}, dst = {};
+				src.pResource = output->Native(); src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+				dst.pResource = rb; dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; dst.PlacedFootprint = fp;
+				r.List()->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+			});
+			HW.pContext->Synchronize(); HW.pDevice->WaitIdle();
+			float* data = nullptr; D3D12_RANGE range = {0, SIZE_T(bytes)};
+			if (SUCCEEDED(rb->Map(0, &range, reinterpret_cast<void**>(&data))))
+			{
+				for (u32 i=0; i<32; ++i)
+					Msg("* RTX FogTest %u: %.9g %.9g %.9g %.9g", i, data[i*4], data[i*4+1], data[i*4+2], data[i*4+3]);
+				D3D12_RANGE empty = {}; rb->Unmap(0, &empty);
+			}
+			else Msg("! RTX FogTest: readback failed");
+		}
+		safe_release(rb); safe_release(output); safe_release(test_pso);
+		HW.pContext->FreeStaticDescriptor(view.cpu);
+	}
+
+	bool ensure_fog_far()
+	{
+		if (s_fog_far_tex) return true;
+		if (!s_fog_far_uav.cpu.ptr && !alloc_view(s_fog_far_uav)) return false;
+		D3D11_TEXTURE2D_DESC d = {};
+		d.Width = kFogX; d.Height = kFogY;
+		d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+		d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+		d.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
+		if (FAILED(HW.pDevice->CreateTexture2D(&d, nullptr, &s_fog_far_tex))) return false;
+		D3D12_UNORDERED_ACCESS_VIEW_DESC u = {};
+		u.Format = d.Format; u.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+		HW.pDevice->Native()->CreateUnorderedAccessView(s_fog_far_tex->Native(), nullptr, &u, s_fog_far_uav.cpu);
+		s_fog_far_ref = DEV->_CreateTexture("$user$rtx_fog_far");
+		s_fog_far_ref->surface_set(s_fog_far_tex);
+		return true;
+	}
+
+	bool ensure_fog_resources()
+	{
+		const DXGI_FORMAT format = (ps_rtx_fog_fixes & 64) ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R16G16B16A16_FLOAT;
+		if (s_fog_tex && s_fog_tex->Native()->GetDesc().Format == format) return true;
+		if (s_fog_tex)
+		{
+			HW.pContext->Synchronize(); HW.pDevice->WaitIdle();
+			s_fog_ref->surface_set(nullptr); safe_release(s_fog_tex);
+		}
+		if (!s_fog_alloc)
+		{
+			if (!HW.pContext->AllocStaticDescriptor(&s_fog_uav_cpu, &s_fog_uav_gpu))
+				return false;
+			s_fog_alloc = true;
+		}
+		D3D11_TEXTURE2D_DESC d = {};
+		d.Width = kFogX * kVolTiles; d.Height = kFogY * kVolTiles; d.MipLevels = d.ArraySize = 1;
+		d.Format = format;
+		d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT;
+		d.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
+		if (FAILED(HW.pDevice->CreateTexture2D(&d, nullptr, &s_fog_tex)))
+			return false;
+		D3D12_UNORDERED_ACCESS_VIEW_DESC u = {};
+		u.Format = format;
+		u.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+		HW.pDevice->Native()->CreateUnorderedAccessView(s_fog_tex->Native(), nullptr, &u, s_fog_uav_cpu);
+		s_fog_ref = DEV->_CreateTexture(kFogTexName);
+		s_fog_ref->surface_set(s_fog_tex);
+		return true;
+	}
+
+	bool ensure_haze_resources()
+	{
+		if (s_haze_tex)
+			return true;
+		if (!s_haze_alloc)
+		{
+			if (!alloc_view(s_haze_uav))
+				return false;
+			s_haze_alloc = true;
+		}
+		D3D11_TEXTURE2D_DESC d = {};
+		d.Width = kFogX * kVolTiles; d.Height = kFogY * kVolTiles; d.MipLevels = d.ArraySize = 1;
+		d.Format = DXGI_FORMAT_R16G16_FLOAT;
+		d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT;
+		d.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
+		if (FAILED(HW.pDevice->CreateTexture2D(&d, nullptr, &s_haze_tex)))
+			return false;
+		D3D12_UNORDERED_ACCESS_VIEW_DESC u = {};
+		u.Format = DXGI_FORMAT_R16G16_FLOAT;
+		u.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+		HW.pDevice->Native()->CreateUnorderedAccessView(s_haze_tex->Native(), nullptr, &u, s_haze_uav.cpu);
+		s_haze_ref = DEV->_CreateTexture(kHazeTexName);
+		s_haze_ref->surface_set(s_haze_tex);
+		return true;
+	}
+}
+
+bool fog_active()
+{
+	return s_fog_active;
+}
+
+// Replacement is per selected source and per completed frame: capped-out lights retain raster cones/maps.
+bool fog_light_replaced(light* L)
+{
+	if (!L || !ps_rtx_fog_lights || !ps_rtx_fog || !s_fog_active || s_fl_last_frame != Device.dwFrame)
+		return false;
+	const light* key = L->flags.type == IRender_Light::OMNIPART && L->m_parent ? L->m_parent : L;
+	return std::find(s_gi_lights_prev.begin(), s_gi_lights_prev.end(), key) != s_gi_lights_prev.end();
+}
+
+bool fog_shafts_active()
+{
+	return s_fog_active && s_haze_active;
+}
+
+void fog_volume(CRenderTarget* t)
+{
+	validate_fog_transport();
+	s_fog_active = false;
+	s_haze_active = false;
+	if (!t || !ps_rtx_fog || !s_vol_active || !s_vol_tex[0] || !s_vol_tex[1])
+		return;
+	const bool haze = ps_rtx_fog_shafts && !(ps_rtx_fog_fixes & 1) && ensure_haze_resources();
+	if (!create_pipeline(L"rt_fog.hlsl", s_fog_pso, s_fog_failed) || !ensure_fog_resources() || !ensure_fog_far())
+		return;
+
+	const u32 vis_idx = (s_vol_idx ^ 1u) & 1u; // sun_volume wrote this one and flipped the index
+	auto& env = *g_pGamePersistent->Environment().CurrentEnv; // the mixer: fog_near/fog_far as binder_fog_params reads them
+
+	std::array<float, kConstants> c = {};
+	common_constants(c.data(), kFogX, kFogY, 0);
+	u32* cu = reinterpret_cast<u32*>(c.data());
+	{
+		const float n = env.fog_near, f = env.fog_far;
+		const float r = 1.f / _max(f - n, 1e-3f);
+		c[28] = -n * r; c[29] = n; c[30] = f; c[31] = r; // as binder_fog_params
+	}
+	c[32] = env.fog_color.x; c[33] = env.fog_color.y; c[34] = env.fog_color.z;
+	cu[35] = s_vol_srv[vis_idx].index;
+	c[36] = ps_rtx_fog_density; c[37] = 0.f; c[38] = 0.f; // RTX
+	c[39] = ps_rtx_fog_sun;
+	cu[42] = s_fog_far_uav.index;
+	c[43] = ps_rtx_fog_tint;
+	c[44] = ps_rtx_fog_bright;
+	cu[27] = haze ? s_haze_uav.index : 0xFFFFFFFFu; // g_haze_uav
+
+	std::vector<Read> reads;
+	reads.push_back({ s_vol_tex[vis_idx], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE });
+	// the DDGI probes light the fog (sky they see, occlusion, bounce)
+	if (s_gi_irr && s_gi_dist && s_gi_state)
+	{
+		reads.push_back({ s_gi_irr, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE });
+		reads.push_back({ s_gi_dist, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE });
+		reads.push_back({ s_gi_state, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE });
+	}
+	const D3D12_GPU_VIRTUAL_ADDRESS env_va = update_env_constants(reads, true);
+	if (!env_va)
+		return;
+
+	// RTX: ray queries read alpha-tested geometry as well as the environment.
+	if (ps_rtx_fog_lights)
+	{
+		std::vector<Read> alpha_reads; scene_reads(alpha_reads, false);
+		reads.insert(reads.end(), alpha_reads.begin(), alpha_reads.end());
+	}
+	const bool locals = trace_fog_lights(c, reads, env_va);
+	cu[40] = locals ? s_fl_srv[2].index : 0xFFFFFFFFu;
+	const bool use_nrd = locals && ps_rtx_fog_denoiser && !(ps_rtx_fog_fixes & 8);
+	if (!use_nrd && s_fog_nrd_used)
+	{
+		HW.pContext->Synchronize(); HW.pDevice->WaitIdle(); release_fog_denoiser();
+	}
+	cu[41] = use_nrd ? denoise_fog_lights(Device.dwPrecacheFrame != 0) : 0xFFFFFFFFu;
+	s_fog_nrd_used = use_nrd;
+	dx12::Resource* far_res = s_fog_far_tex;
+	dx12::Resource* out_res = s_fog_tex;
+	dx12::Resource* haze_res = haze ? s_haze_tex : nullptr;
+	ID3D12PipelineState* pso = s_fog_pso;
+	ID3D12RootSignature* root = s_root;
+	ID3D12Resource* tlas = s_scene.tlas;
+	ID3D12DescriptorHeap* heap = HW.pContext->ShaderVisibleHeap();
+	const D3D12_GPU_VIRTUAL_ADDRESS geom_va = s_scene.geom_base_buf ? s_scene.geom_base_buf->GetGPUVirtualAddress() : 0;
+	const D3D12_GPU_DESCRIPTOR_HANDLE uav = s_fog_uav_gpu;
+
+	RCache.OnFrameEnd();
+	HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
+		for (const Read& x : reads)
+			r.Transition(x.res, x.state);
+		r.Transition(out_res, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		r.Transition(far_res, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		if (haze_res)
+			r.Transition(haze_res, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		ID3D12GraphicsCommandList* l = r.List();
+		l->SetDescriptorHeaps(1, &heap);
+		l->SetComputeRootSignature(root);
+		l->SetPipelineState(pso);
+		l->SetComputeRoot32BitConstants(0, kConstants, c.data(), 0);
+		if (tlas)
+			l->SetComputeRootShaderResourceView(1, tlas->GetGPUVirtualAddress());
+		l->SetComputeRootDescriptorTable(2, uav);
+		l->SetComputeRootShaderResourceView(4, geom_va);
+		l->SetComputeRootConstantBufferView(5, env_va);
+		l->Dispatch((kFogX + 7) / 8, (kFogY + 7) / 8, 1);
+		r.Transition(out_res, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		r.Transition(far_res, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		if (haze_res)
+			r.Transition(haze_res, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+	});
+	RCache.OnFrameEnd();
+	static int reported_locals = -1;
+	if (reported_locals != int(locals))
+	{
+		u32 players = 0, volumes = 0;
+		for (u32 i = 0; s_gi_lights_ptr && i < s_gi_lights_n; ++i)
+		{
+			const auto& L = s_gi_lights_ptr[s_env_ring_slot * kGILightsMax + i];
+			players += L.player; volumes += L.haze > 0.f ? 1u : 0u;
+		}
+		Msg("* RTX (036): fog local lights %s, %u sources (%u player, %u volumetric)", locals ? "on" : "off", s_gi_lights_n, players, volumes);
+		reported_locals = int(locals);
+	}
+	s_fog_active = true;
+	s_haze_active = haze;
+}
+
+// RTX: the fog colour lookup shared by screenspace_fog.h and the shaders that blend fog themselves (guarded, so a
+// shader that gets it from both places compiles). P: view-space position; hpos: SV_Position of a pixel shader.
+#define RTX_FOG_MATH(...) #__VA_ARGS__
+const char* kRtxFogMathDecl =
+#include "rtx/rt_fog_math.hlsli"
+;
+#undef RTX_FOG_MATH
+const xr_string kRtxFogDecl = xr_string("#ifndef RTX_FOG_DECL\n#define RTX_FOG_DECL\n") + kRtxFogMathDecl + "\n" +
+    "Texture2D<float4> s_rtx_fog;\n"
+    "uniform float4 rtx_fog;\n"
+    "uniform float4 rtx_fog_ctl; // diagnostic mode, fix mask, phase, torch\n"
+    "uniform float4 rtx_fog_med; // RTX: x rt_fog_density, y camera world height\n"
+    "uniform float4 rtx_fog_vy;  // RTX: view -> world y row\n"
+    "Texture2D<float4> s_rtx_fog_far;\n"
+    "float rtx_fog_decode_ch(float c)\n"
+    "{\n"
+    " c=max(c,0.0f);\n"
+    " return pow(c,2.2f); // GAMMA srgb.h, the inverse of its LinearTosRGB\n"
+    "}\n"
+    "float3 rtx_fog_decode(float3 c)\n"
+    "{\n"
+    " return float3(rtx_fog_decode_ch(c.r),rtx_fog_decode_ch(c.g),rtx_fog_decode_ch(c.b));\n"
+    "}\n"
+    "float rtx_fog_encode_ch(float c)\n"
+    "{\n"
+    " c=max(c,0.0f);\n"
+    " return pow(c,1.0f/2.2f); // GAMMA srgb.h, before its tonemap\n"
+    "}\n"
+    "float3 rtx_fog_encode(float3 c)\n"
+    "{\n"
+    " return float3(rtx_fog_encode_ch(c.r),rtx_fog_encode_ch(c.g),rtx_fog_encode_ch(c.b));\n"
+    "}\n"
+    "float4 rtx_fog_tap(float2 xy, float z, float receiver_depth)\n"
+    "{\n"
+    " const float2 dims=float2(320,180);\n"
+    " float2 tile=float2(fmod(z,8.0f),floor(z/8.0f))*dims;\n"
+    " // RTX: this is a continuous air field, not a low-resolution image of foreground surfaces.\n"
+    " // Its integral is stopped at the full-resolution receiver depth below. Never switch to a nearest cell.\n"
+    " float2 c=clamp(xy,0.5f,dims-0.5f);\n"
+    " return s_rtx_fog.SampleLevel(smp_linear,(tile+c)/(dims*8.0f),0);\n"
+    "}\n"
+    "float4 rtx_fog_column(int2 cell,float z,float fraction)\n"
+    "{\n"
+    " cell=clamp(cell,int2(0,0),int2(319,179));\n"
+    " int2 tile=int2(fmod(z,8.0f),floor(z/8.0f))*int2(320,180);\n"
+    " float4 b=s_rtx_fog.Load(int3(tile+cell,0));\n"
+    " float4 a=float4(0,0,0,1);\n"
+    " if(z>0.5f) {tile=int2(fmod(z-1.0f,8.0f),floor((z-1.0f)/8.0f))*int2(320,180);a=s_rtx_fog.Load(int3(tile+cell,0));}\n"
+    " return fog_partial(a,b,fraction);\n"
+    "}\n"
+    "float4 rtx_fog_integral(float3 P,float weather_amount)\n"
+    "{\n"
+    " float2 ndc=float2(P.x*rtx_fog.z,P.y*rtx_fog.w)/max(P.z,1e-3f);\n"
+    " float2 xy=float2(ndc.x*0.5f+0.5f,0.5f-ndc.y*0.5f)*float2(320,180);\n"
+    " float d=max(length(P),0.0f);\n"
+    " float z=clamp(floor(log2(max(d,0.5f)/0.5f)/log2(400.0f)*64.0f),0.0f,63.0f);\n"
+    " float d0=z<0.5f?0.0f:0.5f*exp2(z/64.0f*log2(400.0f));\n"
+    " float d1=0.5f*exp2((z+1.0f)/64.0f*log2(400.0f));\n"
+    " float4 a=z<0.5f?float4(0,0,0,1):rtx_fog_tap(xy,z-1.0f,P.z);\n"
+    " float4 b=rtx_fog_tap(xy,z,P.z);\n"
+    " // RTX: integrate only the occupied fraction of the final slice, in optical depth.\n"
+    " float q=saturate((d-d0)/max(d1-d0,1e-5f));\n"
+    " float step_t=saturate(b.a/max(a.a,1e-6f));\n"
+    " float part_t=pow(max(step_t,1e-6f),q);\n"
+    " float weight=step_t<0.9999f?(1.0f-part_t)/max(1.0f-step_t,1e-6f):q;\n"
+    " float4 result=float4(a.rgb+max(b.rgb-a.rgb,0.0f)*weight,a.a*part_t);\n"
+    " if((uint(rtx_fog_ctl.y)&128u)!=0u)\n"
+    " {\n"
+    "  float2 f=frac(xy-0.5f);int2 cell=int2(floor(xy-0.5f));\n"
+    "  // A 3D prefix has no representative surface depth. Each tap stops at the accepted leaf OR background hit.\n"
+    "  // Filter transport pairs with identical weights; never fetch a neighbour's surface-terminated fog.\n"
+    "  float4 c00=rtx_fog_column(cell,z,q),c10=rtx_fog_column(cell+int2(1,0),z,q);\n"
+    "  float4 c01=rtx_fog_column(cell+int2(0,1),z,q),c11=rtx_fog_column(cell+int2(1,1),z,q);\n"
+    "  result=lerp(lerp(c00,c10,f.x),lerp(c01,c11,f.x),f.y);\n"
+    " }\n"
+
+    " if(d>200.0f)\n"
+    " {\n"
+    "  // Weather continues beyond the grid; local sources cannot become a flat colour painted into distant fog.\n"
+    "  // 0.0003 matches kFogClearAirSigma: air density never depends on a light switch.\n"
+    "  // RTX: the medium's own optical depth to the pixel, not the SSS amount the caller passes\n"
+    "  float y_end=dot(P,rtx_fog_vy.xyz)+rtx_fog_med.y;\n"
+    "  float target_t=min(result.a,exp(-fog_tau_path(d,rtx_fog_med.y,y_end,fog_params.x,fog_params.w,rtx_fog_med.x)-0.0003f*d));\n"
+    "  // Do not recover far radiance by subtracting nearly equal half-precision prefixes.\n"
+    "  float2 uv=clamp(xy/float2(320,180),0.5f/float2(320,180),1.0f-0.5f/float2(320,180));\n"
+    "  float3 far_light=max(s_rtx_fog_far.SampleLevel(smp_linear,uv,0).rgb,0.0f);\n"
+    "  result.rgb+=(result.a-target_t)*far_light;\n"
+    "  result.a=target_t;\n"
+    " }\n"
+    " return result;\n"
+    "}\n"
+    "float3 rtx_fog_blend(float3 P,float3 encoded_colour,float3 fallback,float weather_amount)\n"
+    "{\n"
+    " if(rtx_fog.x<0.5f) return lerp(encoded_colour,fallback,weather_amount);\n"
+    " float4 fog=rtx_fog_integral(P,weather_amount);\n"
+    " if(rtx_fog_ctl.x==1.0f) return rtx_fog_encode(fog.aaa);\n"
+    " if(rtx_fog_ctl.x==2.0f || rtx_fog_ctl.x==3.0f) return rtx_fog_encode(fog.rgb);\n"
+    " if(rtx_fog_ctl.x>=4.0f && rtx_fog_ctl.x<=6.0f) return saturate(fog.rgb/max(1.0f-fog.a,1e-5f));\n"
+    " // The caller expects encoded HDR for GAMMA's tonemap; composition itself is strictly linear.\n"
+    " return rtx_fog_encode(rtx_fog_decode(encoded_colour)*fog.a+fog.rgb);\n"
+    "}\n"
+    "float3 rtx_fog_blend_px(float4 hpos,float3 encoded_colour,float3 fallback,float weather_amount)\n"
+    "{\n"
+    " // Pixel SV_Position.w is reciprocal clip W, not view depth.\n"
+    " float z=rcp(max(hpos.w,1e-6f));\n"
+    " float3 P=float3((hpos.xy*pos_decompression_params.zw-pos_decompression_params.xy)*z,z);\n"
+    " return rtx_fog_blend(P,encoded_colour,fallback,weather_amount);\n"
+    "}\n"
+    "#endif\n";
+
+// RTX: the shaders that blend the fog colour themselves take it from the ray traced fog too: the SSS water
+// (ssfx_water.ps, after patch_water_shader), the old water (water.ps), the low quality models (model_def_lq.ps) and the
+// fog portals (portal.vs). Their amount of fog is the same formula, so only the colour changes. Particles need nothing:
+// they fade out by alpha over the fogged scene. text holds the source as it stands (maybe patched already).
+bool patch_fog_users(LPCSTR file, xr_string& text)
+{
+	LPCSTR base = file;
+	for (LPCSTR p = file; *p; ++p)
+		if (*p == '\\' || *p == '/')
+			base = p + 1;
+	if (!stricmp(base, "combine_1.ps"))
+	{
+		if (text.find("RTX_FOG_LINEAR_COMBINE") != xr_string::npos) return false;
+		size_t sky = 0, end = xr_string::npos;
+		while ((sky = text.find("skyblend", sky)) != xr_string::npos)
+		{
+			const size_t nl = text.rfind('\n', sky);
+			const size_t line = nl == xr_string::npos ? 0 : nl + 1;
+			const size_t comment = text.find("//", line);
+			const size_t semi = text.find(';', sky);
+			const size_t eq = text.find('=', sky);
+			if ((comment == xr_string::npos || comment > sky) && semi != xr_string::npos && eq < semi)
+			{
+				end = semi; break;
+			}
+			sky += 8;
+		}
+		if (end == xr_string::npos) return false;
+		// RTX: GAMMA's own rule is kept as is: combine_1 blends over the sky already drawn (INVSRCALPHA/SRCALPHA) with
+		// alpha = skyblend = fog^3, fog being the weather's distance amount only (SSFX_HEIGHT_FOG's return, no height layer).
+		// zeroed it (fogged-out geometry stayed on screen as white tree lines); first fed it our transmittance, which
+		// includes the ground layer, and near trees turned see-through in dense fog (psi storm). The weather decides when the
+		// distance gives way to the sky; our medium only colours what is in front of it.
+		text.insert(0, "#define RTX_FOG_LINEAR_COMBINE 1\n");
+		Msg("* RTX (040): combine_1: linear RT fog, GAMMA skyblend (weather distance amount) kept");
+		return true;
+	}
+	struct Edit { const char* file; const char* from; const char* to; };
+	static const Edit kEdits[] = {
+		{ "ssfx_water.ps", "acc = lerp(fog_color, acc, fogging);", "acc = rtx_fog_blend(Pv, acc, fog_color.rgb, 1.0f-fogging);" },
+		// SSS 23 water.ps (the non-soft and the soft water branch)
+		{ "water.ps", "final 		= lerp(fog_color, final, I.fog);", "final 		= rtx_fog_blend_px(I.hpos, final, fog_color.rgb, 1.0f-I.fog);" },
+		{ "water.ps", "final 		= lerp(fog_color, final, I.fog);", "final 		= rtx_fog_blend_px(I.hpos, final, fog_color.rgb, 1.0f-I.fog);" },
+		{ "model_def_lq.ps", "float  fog:			FOG;", "float  fog:			FOG;\n\tfloat4 hpos:		SV_Position; // RTX: as model_def_lq.vs writes it" },
+		{ "model_def_lq.ps", "final = lerp(fog_color, final, I.fog);", "final = rtx_fog_blend_px(I.hpos, final, fog_color.rgb, 1.0f-I.fog);" },
+		{ "portal.vs", "o.c.rgb 	= lerp(fog_color, v.color, o.fog * o.fog);",
+		  "o.c.rgb 	= rtx_fog_blend(mul(m_V, v.pos), v.color, fog_color.rgb, 1.0f-o.fog*o.fog);" },
+	};
+	u32 want = 0, done = 0;
+	for (const Edit& e : kEdits)
+	{
+		if (stricmp(base, e.file))
+			continue;
+		++want;
+		const size_t at = text.find(e.from);
+		if (at == xr_string::npos)
+			continue;
+		text.replace(at, strlen(e.from), e.to);
+		++done;
+	}
+	if (!want)
+		return false;
+	if (done != want || text.find("RTX_FOG_DECL") != xr_string::npos)
+	{
+		if (done != want)
+			Msg("! RTX: %s: %u of %u fog colour places matched, left as it was", base, done, want);
+		return false;
+	}
+	// declarations after the last #include (they need common.h: smp_linear, pos_decompression_params)
+	size_t ins = 0;
+	for (size_t inc = text.find("#include"); inc != xr_string::npos; inc = text.find("#include", inc + 8))
+	{
+		const size_t eol = text.find('\n', inc);
+		ins = eol == xr_string::npos ? text.size() : eol + 1;
+	}
+	text.insert(ins, kRtxFogDecl);
+	Msg("* RTX: %s: the fog colour comes from the ray traced fog (%u place(s))", base, done);
+	return true;
+}
+
+// screenspace_fog.h (SSS), as #included by combine_1 and the forward shaders: SSFX_HEIGHT_FOG keeps its fog amount and
+// takes the fog colour from $user$rtx_fog while rtx_fog.x is 1 (fog_volume ran this frame); otherwise the header runs as
+// SSS wrote it. Only combine_1 calls SSFX_HEIGHT_FOG; the per-vertex SSFX_FOGGING is untouched (same amount of fog).
+bool patch_fog_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched)
+{
+	LPCSTR base = file;
+	for (LPCSTR p = file; *p; ++p)
+		if (*p == '\\' || *p == '/')
+			base = p + 1;
+	if (stricmp(base, "screenspace_fog.h"))
+		return false;
+	xr_string text(data, size);
+	if (text.find("rtx_fog") != xr_string::npos)
+		return false;
+	const char* anchor = "uniform float4 ssfx_fog;";
+	const char* blend = "color = lerp(color, FOG_COLOR, fogresult);";
+	const size_t a = text.find(anchor);
+	const size_t b = text.find(blend);
+	if (a == xr_string::npos || b == xr_string::npos)
+	{
+		Msg("! RTX: screenspace_fog.h not patched (no ssfx_fog uniform or fog blend): the fog stays SSS's");
+		return false;
+	}
+	text.replace(b, strlen(blend),
+	             "color = rtx_fog_blend(P, color, FOG_COLOR, fogresult);");
+	text.insert(a + strlen(anchor), xr_string("\n") + kRtxFogDecl);
+	patched.swap(text);
+	Msg("* RTX: screenspace_fog.h: the fog colour comes from the ray traced fog (rtx_fog)");
+	return true;
+}
+
 // RTX: NVIDIA SHaRC world-space radiance cache + indirect diffuse traced from every pixel.
 // rt_sharc_update.hlsl (sparse paths fill the cache) -> rt_sharc_resolve.hlsl (temporal merge, eviction) ->
 // rt_gip.hlsl (a cosine ray per pixel, radiance from the cache at its hit) -> rt_gip_temporal.hlsl -> rt_gip_spatial.hlsl
@@ -7775,18 +8836,18 @@ namespace
 		Fmatrix prev_view = Fidentity, prev_proj = Fidentity;
 		Fvector2 prev_jitter = { 0.f, 0.f };
 		bool have_prev = false;
+		bool volume = false, logged = false; // RTX: independent fog instance and diagnostics
 	};
-	Reblur s_rb;
-	bool s_rb_logged = false; // RTX: resources of the first frame's dispatches to the log once
+	Reblur s_rb, s_fog_rb;
 
-	D3D12_CPU_DESCRIPTOR_HANDLE rb_cpu_slot(u32 slot, bool is_uav)
+	D3D12_CPU_DESCRIPTOR_HANDLE rb_cpu_slot(u32 slot, bool is_uav, Reblur& rb = s_rb)
 	{
-		D3D12_CPU_DESCRIPTOR_HANDLE h = s_rb.cpu_heap->GetCPUDescriptorHandleForHeapStart();
-		h.ptr += SIZE_T(slot * 2u + (is_uav ? 1u : 0u)) * s_rb.cpu_inc;
+		D3D12_CPU_DESCRIPTOR_HANDLE h = rb.cpu_heap->GetCPUDescriptorHandleForHeapStart();
+		h.ptr += SIZE_T(slot * 2u + (is_uav ? 1u : 0u)) * rb.cpu_inc;
 		return h;
 	}
 
-	void rb_create_views(ID3D12Resource* res, DXGI_FORMAT fmt, u32 slot, bool need_uav)
+	void rb_create_views(ID3D12Resource* res, DXGI_FORMAT fmt, u32 slot, bool need_uav, Reblur& rb = s_rb)
 	{
 		ID3D12Device* dev = HW.pDevice->Native();
 		D3D12_SHADER_RESOURCE_VIEW_DESC sv = {};
@@ -7794,95 +8855,95 @@ namespace
 		sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
 		sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 		sv.Texture2D.MipLevels = 1;
-		dev->CreateShaderResourceView(res, &sv, rb_cpu_slot(slot, false));
+		dev->CreateShaderResourceView(res, &sv, rb_cpu_slot(slot, false, rb));
 		if (need_uav)
 		{
 			D3D12_UNORDERED_ACCESS_VIEW_DESC uv = {};
 			uv.Format = fmt;
 			uv.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-			dev->CreateUnorderedAccessView(res, nullptr, &uv, rb_cpu_slot(slot, true));
+			dev->CreateUnorderedAccessView(res, nullptr, &uv, rb_cpu_slot(slot, true, rb));
 		}
 	}
 
-	void release_reblur()
+	void release_reblur(Reblur& rb = s_rb)
 	{
-		for (ID3D12PipelineState* p : s_rb.psos)
+		for (ID3D12PipelineState* p : rb.psos)
 			if (p)
 				p->Release();
-		s_rb.psos.clear();
-		for (ID3DTexture2D* t : s_rb.pool)
+		rb.psos.clear();
+		for (ID3DTexture2D* t : rb.pool)
 			safe_release(t);
-		s_rb.pool.clear();
-		safe_release(s_rb.viewz);
-		safe_release(s_rb.norm);
-		safe_release(s_rb.rad);
-		safe_release(s_rb.out);
-		safe_release(s_rb.mv);
-		safe_release(s_rb.cpu_heap);
-		if (s_rb.cb)
-			s_rb.cb->Unmap(0, nullptr);
-		s_rb.cb_ptr = nullptr;
-		safe_release(s_rb.cb);
-		safe_release(s_rb.root);
-		if (s_rb.inst)
+		rb.pool.clear();
+		safe_release(rb.viewz);
+		safe_release(rb.norm);
+		safe_release(rb.rad);
+		safe_release(rb.out);
+		safe_release(rb.mv);
+		safe_release(rb.cpu_heap);
+		if (rb.cb)
+			rb.cb->Unmap(0, nullptr);
+		rb.cb_ptr = nullptr;
+		safe_release(rb.cb);
+		safe_release(rb.root);
+		if (rb.inst)
 		{
-			nrd::DestroyInstance(*s_rb.inst);
-			s_rb.inst = nullptr;
+			nrd::DestroyInstance(*rb.inst);
+			rb.inst = nullptr;
 		}
-		s_rb.w = s_rb.h = 0;
-		s_rb.perm = 0;
-		s_rb.have_prev = false;
-		s_rb.failed = false;
+		rb.w = rb.h = 0;
+		rb.perm = 0;
+		rb.have_prev = false;
+		rb.failed = false;
 	}
 
-	void release_reblur_views()
+	void release_reblur_views(Reblur& rb = s_rb)
 	{
-		if (s_rb.views && HW.pContext)
+		if (rb.views && HW.pContext)
 		{
-			HW.pContext->FreeStaticDescriptor(s_rb.viewz_uav.cpu);
-			HW.pContext->FreeStaticDescriptor(s_rb.norm_uav.cpu);
-			HW.pContext->FreeStaticDescriptor(s_rb.rad_uav.cpu);
-			HW.pContext->FreeStaticDescriptor(s_rb.out_srv.cpu);
-			HW.pContext->FreeStaticDescriptor(s_rb.mv_uav.cpu);
+			HW.pContext->FreeStaticDescriptor(rb.viewz_uav.cpu);
+			HW.pContext->FreeStaticDescriptor(rb.norm_uav.cpu);
+			HW.pContext->FreeStaticDescriptor(rb.rad_uav.cpu);
+			HW.pContext->FreeStaticDescriptor(rb.out_srv.cpu);
+			HW.pContext->FreeStaticDescriptor(rb.mv_uav.cpu);
 		}
-		s_rb.views = false;
-		s_rb.viewz_uav = s_rb.norm_uav = s_rb.rad_uav = s_rb.out_srv = s_rb.mv_uav = {};
+		rb.views = false;
+		rb.viewz_uav = rb.norm_uav = rb.rad_uav = rb.out_srv = rb.mv_uav = {};
 	}
 
-	bool ensure_reblur(u32 w, u32 h)
+	bool ensure_reblur(u32 w, u32 h, Reblur& rb = s_rb)
 	{
-		if (s_rb.inst && s_rb.w == w && s_rb.h == h)
+		if (rb.inst && rb.w == w && rb.h == h)
 			return true;
-		if (s_rb.failed)
+		if (rb.failed)
 			return false;
-		if (s_rb.inst || s_rb.viewz)
+		if (rb.inst || rb.viewz)
 			HW.pDevice->WaitIdle();
-		release_reblur();
-		s_rb.failed = true;
-		auto fail = [](const char* what) {
+		release_reblur(rb);
+		rb.failed = true;
+		auto fail = [&rb](const char* what) {
 			Msg("! RTX: NRD REBLUR: %s", what);
-			release_reblur();
-			s_rb.failed = true;
+			release_reblur(rb);
+			rb.failed = true;
 			return false;
 		};
-		if (!s_rb.views)
+		if (!rb.views)
 		{
-			if (!alloc_view(s_rb.viewz_uav) || !alloc_view(s_rb.norm_uav) || !alloc_view(s_rb.rad_uav) || !alloc_view(s_rb.out_srv) ||
-			    !alloc_view(s_rb.mv_uav))
+			if (!alloc_view(rb.viewz_uav) || !alloc_view(rb.norm_uav) || !alloc_view(rb.rad_uav) || !alloc_view(rb.out_srv) ||
+			    !alloc_view(rb.mv_uav))
 				return fail("descriptors");
-			s_rb.views = true;
+			rb.views = true;
 		}
 
 		const nrd::DenoiserDesc dd = { 1, nrd::Denoiser::REBLUR_DIFFUSE };
 		nrd::InstanceCreationDesc icd = {};
 		icd.denoisers = &dd;
 		icd.denoisersNum = 1;
-		if (nrd::CreateInstance(icd, s_rb.inst) != nrd::Result::SUCCESS || !s_rb.inst)
+		if (nrd::CreateInstance(icd, rb.inst) != nrd::Result::SUCCESS || !rb.inst)
 		{
-			s_rb.inst = nullptr;
+			rb.inst = nullptr;
 			return fail("CreateInstance");
 		}
-		const nrd::InstanceDesc* desc = nrd::GetInstanceDesc(*s_rb.inst);
+		const nrd::InstanceDesc* desc = nrd::GetInstanceDesc(*rb.inst);
 		if (!desc)
 			return fail("GetInstanceDesc");
 		ID3D12Device* dev = HW.pDevice->Native();
@@ -7921,7 +8982,7 @@ namespace
 			ID3DBlob* err = nullptr;
 			HRESULT hr = D3D12SerializeVersionedRootSignature(&rs, &blob, &err);
 			if (SUCCEEDED(hr))
-				hr = dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&s_rb.root));
+				hr = dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rb.root));
 			if (FAILED(hr) && err)
 				Msg("! RTX: NRD REBLUR root signature: %s", (const char*)err->GetBufferPointer());
 			safe_release(blob);
@@ -7929,24 +8990,24 @@ namespace
 			if (FAILED(hr))
 				return fail("root signature");
 		}
-		s_rb.psos.resize(desc->pipelinesNum, nullptr);
+		rb.psos.resize(desc->pipelinesNum, nullptr);
 		for (u32 i = 0; i < desc->pipelinesNum; ++i)
 		{
 			const nrd::PipelineDesc& pd = desc->pipelines[i];
 			if (!pd.computeShaderDXIL.bytecode || !pd.computeShaderDXIL.size)
 				return fail("pipeline without DXIL");
 			D3D12_COMPUTE_PIPELINE_STATE_DESC cd = {};
-			cd.pRootSignature = s_rb.root;
+			cd.pRootSignature = rb.root;
 			cd.CS = { pd.computeShaderDXIL.bytecode, SIZE_T(pd.computeShaderDXIL.size) };
-			if (FAILED(dev->CreateComputePipelineState(&cd, IID_PPV_ARGS(&s_rb.psos[i]))))
+			if (FAILED(dev->CreateComputePipelineState(&cd, IID_PPV_ARGS(&rb.psos[i]))))
 			{
 				Msg("! RTX: NRD REBLUR pipeline %u (%s) failed", i, pd.shaderIdentifier);
 				return fail("pipeline");
 			}
 		}
-		s_rb.perm = desc->permanentPoolSize;
+		rb.perm = desc->permanentPoolSize;
 		const u32 pool_n = desc->permanentPoolSize + desc->transientPoolSize;
-		s_rb.pool.resize(pool_n, nullptr);
+		rb.pool.resize(pool_n, nullptr);
 		u64 bytes = 0;
 		auto make_tex = [&](ID3DTexture2D*& tex, u32 tw, u32 th, DXGI_FORMAT fmt) -> bool {
 			D3D11_TEXTURE2D_DESC d = {};
@@ -7966,12 +9027,12 @@ namespace
 			const DXGI_FORMAT fmt = nrd_to_dxgi(td.format);
 			if (fmt == DXGI_FORMAT_UNKNOWN)
 				return fail("unsupported pool format");
-			if (!make_tex(s_rb.pool[i], (w + td.downsampleFactor - 1) / td.downsampleFactor, (h + td.downsampleFactor - 1) / td.downsampleFactor, fmt))
+			if (!make_tex(rb.pool[i], (w + td.downsampleFactor - 1) / td.downsampleFactor, (h + td.downsampleFactor - 1) / td.downsampleFactor, fmt))
 				return fail("pool texture");
 		}
-		if (!make_tex(s_rb.viewz, w, h, DXGI_FORMAT_R32_FLOAT) || !make_tex(s_rb.norm, w, h, DXGI_FORMAT_R10G10B10A2_UNORM) ||
-		    !make_tex(s_rb.rad, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT) || !make_tex(s_rb.out, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT) ||
-		    !make_tex(s_rb.mv, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT))
+		if (!make_tex(rb.viewz, w, h, DXGI_FORMAT_R32_FLOAT) || !make_tex(rb.norm, w, h, DXGI_FORMAT_R10G10B10A2_UNORM) ||
+		    !make_tex(rb.rad, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT) || !make_tex(rb.out, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT) ||
+		    !make_tex(rb.mv, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT))
 			return fail("input/output textures");
 		auto uav_view = [&](ID3DTexture2D* tex, DXGI_FORMAT fmt, StaticView& v) {
 			D3D12_UNORDERED_ACCESS_VIEW_DESC u = {};
@@ -7979,77 +9040,77 @@ namespace
 			u.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
 			dev->CreateUnorderedAccessView(tex->Native(), nullptr, &u, v.cpu);
 		};
-		uav_view(s_rb.viewz, DXGI_FORMAT_R32_FLOAT, s_rb.viewz_uav);
-		uav_view(s_rb.norm, DXGI_FORMAT_R10G10B10A2_UNORM, s_rb.norm_uav);
-		uav_view(s_rb.rad, DXGI_FORMAT_R16G16B16A16_FLOAT, s_rb.rad_uav);
-		uav_view(s_rb.mv, DXGI_FORMAT_R16G16B16A16_FLOAT, s_rb.mv_uav);
+		uav_view(rb.viewz, DXGI_FORMAT_R32_FLOAT, rb.viewz_uav);
+		uav_view(rb.norm, DXGI_FORMAT_R10G10B10A2_UNORM, rb.norm_uav);
+		uav_view(rb.rad, DXGI_FORMAT_R16G16B16A16_FLOAT, rb.rad_uav);
+		uav_view(rb.mv, DXGI_FORMAT_R16G16B16A16_FLOAT, rb.mv_uav);
 		{
 			D3D12_SHADER_RESOURCE_VIEW_DESC sv = {};
 			sv.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
 			sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
 			sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 			sv.Texture2D.MipLevels = 1;
-			dev->CreateShaderResourceView(s_rb.out->Native(), &sv, s_rb.out_srv.cpu);
+			dev->CreateShaderResourceView(rb.out->Native(), &sv, rb.out_srv.cpu);
 		}
 
 		D3D12_DESCRIPTOR_HEAP_DESC hd = {};
 		hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 		hd.NumDescriptors = (pool_n + 5u) * 2u;
 		hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-		if (FAILED(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&s_rb.cpu_heap))))
+		if (FAILED(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&rb.cpu_heap))))
 			return fail("CPU descriptor heap");
-		s_rb.cpu_inc = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+		rb.cpu_inc = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 		for (u32 i = 0; i < pool_n; ++i)
 		{
 			const nrd::TextureDesc& td = (i < desc->permanentPoolSize) ? desc->permanentPool[i] : desc->transientPool[i - desc->permanentPoolSize];
-			rb_create_views(s_rb.pool[i]->Native(), nrd_to_dxgi(td.format), i, true);
+			rb_create_views(rb.pool[i]->Native(), nrd_to_dxgi(td.format), i, true, rb);
 		}
-		rb_create_views(s_rb.viewz->Native(), DXGI_FORMAT_R32_FLOAT, pool_n + 0, false);
-		rb_create_views(s_rb.norm->Native(), DXGI_FORMAT_R10G10B10A2_UNORM, pool_n + 1, false);
-		rb_create_views(s_rb.mv->Native(), DXGI_FORMAT_R16G16B16A16_FLOAT, pool_n + 2, true);
-		rb_create_views(s_rb.rad->Native(), DXGI_FORMAT_R16G16B16A16_FLOAT, pool_n + 3, false);
-		rb_create_views(s_rb.out->Native(), DXGI_FORMAT_R16G16B16A16_FLOAT, pool_n + 4, true);
+		rb_create_views(rb.viewz->Native(), DXGI_FORMAT_R32_FLOAT, pool_n + 0, false, rb);
+		rb_create_views(rb.norm->Native(), DXGI_FORMAT_R10G10B10A2_UNORM, pool_n + 1, false, rb);
+		rb_create_views(rb.mv->Native(), DXGI_FORMAT_R16G16B16A16_FLOAT, pool_n + 2, true, rb);
+		rb_create_views(rb.rad->Native(), DXGI_FORMAT_R16G16B16A16_FLOAT, pool_n + 3, false, rb);
+		rb_create_views(rb.out->Native(), DXGI_FORMAT_R16G16B16A16_FLOAT, pool_n + 4, true, rb);
 
-		s_rb.cb = create_buffer(u64(kReblurFrames) * kReblurMaxDispatches * kReblurCbStride, D3D12_HEAP_TYPE_UPLOAD,
+		rb.cb = create_buffer(u64(kReblurFrames) * kReblurMaxDispatches * kReblurCbStride, D3D12_HEAP_TYPE_UPLOAD,
 		                        D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
 		void* cb_map = nullptr;
-		if (!s_rb.cb || FAILED(s_rb.cb->Map(0, nullptr, &cb_map)))
+		if (!rb.cb || FAILED(rb.cb->Map(0, nullptr, &cb_map)))
 			return fail("constant buffer");
-		s_rb.cb_ptr = static_cast<u8*>(cb_map);
-		s_rb.w = w;
-		s_rb.h = h;
-		s_rb.failed = false;
-		s_rb.have_prev = false;
+		rb.cb_ptr = static_cast<u8*>(cb_map);
+		rb.w = w;
+		rb.h = h;
+		rb.failed = false;
+		rb.have_prev = false;
 		Msg("* RTX: NRD REBLUR_DIFFUSE initialized (%ux%u, %u pipelines, ~%.1f MB)", w, h, desc->pipelinesNum, double(bytes) / 1048576.0);
 		return true;
 	}
 
 	// This frame's REBLUR dispatches with their resources resolved to our textures (recorded later by rb_record)
-	bool rb_prepare(std::vector<NrdPass>& passes, dx12::Resource* mv_res, bool reset, float max_dist)
+	bool rb_prepare(std::vector<NrdPass>& passes, dx12::Resource* mv_res, bool reset, float max_dist, Reblur& rb = s_rb)
 	{
-		const u32 pool_n = u32(s_rb.pool.size());
-		const bool restart = reset || !s_rb.have_prev;
+		const u32 pool_n = u32(rb.pool.size());
+		const bool restart = reset || !rb.have_prev;
 		const Fvector2 jn = upscale_jitter_ndc();
 		// NRD: sampleUv = pixelUv + cameraJitter (pixels). The raster moved by +jitter (NDC), so a pixel shows the point
 		// that sits -jitter away in the unjittered frame
-		const Fvector2 jit = { -0.5f * jn.x * float(s_rb.w), 0.5f * jn.y * float(s_rb.h) };
+		const Fvector2 jit = { -0.5f * jn.x * float(rb.w), 0.5f * jn.y * float(rb.h) };
 
 		nrd::CommonSettings cs = {};
 		memcpy(cs.viewToClipMatrix, &Device.mProject._11, sizeof(float) * 16);
-		memcpy(cs.viewToClipMatrixPrev, restart ? &Device.mProject._11 : &s_rb.prev_proj._11, sizeof(float) * 16);
+		memcpy(cs.viewToClipMatrixPrev, restart ? &Device.mProject._11 : &rb.prev_proj._11, sizeof(float) * 16);
 		memcpy(cs.worldToViewMatrix, &Device.mView._11, sizeof(float) * 16);
-		memcpy(cs.worldToViewMatrixPrev, restart ? &Device.mView._11 : &s_rb.prev_view._11, sizeof(float) * 16);
+		memcpy(cs.worldToViewMatrixPrev, restart ? &Device.mView._11 : &rb.prev_view._11, sizeof(float) * 16);
 		cs.cameraJitter[0] = _max(-0.5f, _min(jit.x, 0.5f));
 		cs.cameraJitter[1] = _max(-0.5f, _min(jit.y, 0.5f));
-		cs.cameraJitterPrev[0] = restart ? cs.cameraJitter[0] : s_rb.prev_jitter.x;
-		cs.cameraJitterPrev[1] = restart ? cs.cameraJitter[1] : s_rb.prev_jitter.y;
-		cs.resourceSize[0] = cs.resourceSizePrev[0] = u16(s_rb.w);
-		cs.resourceSize[1] = cs.resourceSizePrev[1] = u16(s_rb.h);
-		cs.rectSize[0] = cs.rectSizePrev[0] = u16(s_rb.w);
-		cs.rectSize[1] = cs.rectSizePrev[1] = u16(s_rb.h);
+		cs.cameraJitterPrev[0] = restart ? cs.cameraJitter[0] : rb.prev_jitter.x;
+		cs.cameraJitterPrev[1] = restart ? cs.cameraJitter[1] : rb.prev_jitter.y;
+		cs.resourceSize[0] = cs.resourceSizePrev[0] = u16(rb.w);
+		cs.resourceSize[1] = cs.resourceSizePrev[1] = u16(rb.h);
+		cs.rectSize[0] = cs.rectSizePrev[0] = u16(rb.w);
+		cs.rectSize[1] = cs.rectSizePrev[1] = u16(rb.h);
 		cs.denoisingRange = max_dist;
 		cs.timeDeltaBetweenFrames = Device.fTimeDelta * 1000.f;
-		cs.frameIndex = s_rb.frame;
+		cs.frameIndex = rb.frame;
 		cs.accumulationMode = restart ? nrd::AccumulationMode::RESTART : nrd::AccumulationMode::CONTINUE;
 		// SSS motion vectors (copied by rt_gip_nrd_pack): (current - previous) in UV (screenspace_mvectors.h), previous = current - mv
 		cs.isMotionVectorInWorldSpace = mv_res == nullptr;
@@ -8057,29 +9118,56 @@ namespace
 		cs.motionVectorScale[1] = mv_res ? -1.f : 0.f;
 		cs.motionVectorScale[2] = 0.f;
 		cs.strandMaterialID = 1.f; // grass and leaves (rt_gip_nrd_pack): NRD's tweaks for thin geometry
-		nrd::SetCommonSettings(*s_rb.inst, cs);
+		if (rb.volume)
+		{
+			// RTX: each atlas tile is a virtual plane at its slice depth. Spatial filtering only;
+			// temporal reprojection belongs to the froxel grid, never to NRD's surface-motion model.
+			memcpy(cs.worldToViewMatrix, &Fidentity._11, sizeof(float) * 16);
+			memcpy(cs.worldToViewMatrixPrev, &Fidentity._11, sizeof(float) * 16);
+			memcpy(cs.viewToClipMatrixPrev, cs.viewToClipMatrix, sizeof(float) * 16);
+			cs.cameraJitter[0] = cs.cameraJitter[1] = cs.cameraJitterPrev[0] = cs.cameraJitterPrev[1] = 0.f;
+			cs.motionVectorScale[0] = cs.motionVectorScale[1] = cs.motionVectorScale[2] = 0.f;
+			cs.strandMaterialID = 999.f;
+		}
+		nrd::SetCommonSettings(*rb.inst, cs);
 
 		nrd::ReblurSettings rs = {};
 		rs.maxAccumulatedFrameNum = 30;
 		rs.maxFastAccumulatedFrameNum = 6;
 		rs.historyFixFrameNum = 3;
 		rs.enableAntiFirefly = true;
-		nrd::SetDenoiserSettings(*s_rb.inst, 1, &rs);
+		if (!rb.volume && (ps_rtx_gi_shade & 4))
+		{
+			// RTX: NRD defaults (prepass 30 px, blur up to 30 px at half resolution) smeared the short colour
+			// bleed next to objects; REBLUR still scales the radius by hit distance, so far bounce stays smooth
+			rs.diffusePrepassBlurRadius = 12.f;
+			rs.maxBlurRadius = 20.f;
+		}
+		if (rb.volume)
+		{
+			rs.maxAccumulatedFrameNum = rs.maxFastAccumulatedFrameNum = rs.maxStabilizedFrameNum = 0;
+			rs.historyFixFrameNum = 0;
+			rs.diffusePrepassBlurRadius = 3.f;
+			rs.minBlurRadius = 1.f; rs.maxBlurRadius = 4.f;
+			rs.minMaterialForDiffuse = 0.f; // adjacent depth tiles have different material IDs
+			rs.planeDistanceSensitivity = 0.005f;
+		}
+		nrd::SetDenoiserSettings(*rb.inst, 1, &rs);
 
-		s_rb.prev_view = Device.mView;
-		s_rb.prev_proj = Device.mProject;
-		s_rb.prev_jitter.set(cs.cameraJitter[0], cs.cameraJitter[1]);
-		s_rb.have_prev = true;
+		rb.prev_view = Device.mView;
+		rb.prev_proj = Device.mProject;
+		rb.prev_jitter.set(cs.cameraJitter[0], cs.cameraJitter[1]);
+		rb.have_prev = true;
 
 		const nrd::Identifier id = 1;
 		const nrd::DispatchDesc* dispatches = nullptr;
 		u32 n_disp = 0;
-		if (nrd::GetComputeDispatches(*s_rb.inst, &id, 1, dispatches, n_disp) != nrd::Result::SUCCESS)
+		if (nrd::GetComputeDispatches(*rb.inst, &id, 1, dispatches, n_disp) != nrd::Result::SUCCESS)
 			return false;
-		const u32 fslot = s_rb.frame % kReblurFrames;
-		s_rb.frame++;
-		const D3D12_GPU_VIRTUAL_ADDRESS cb_base = s_rb.cb->GetGPUVirtualAddress() + u64(fslot) * kReblurMaxDispatches * kReblurCbStride;
-		u8* cb_cpu = s_rb.cb_ptr + u64(fslot) * kReblurMaxDispatches * kReblurCbStride;
+		const u32 fslot = rb.frame % kReblurFrames;
+		rb.frame++;
+		const D3D12_GPU_VIRTUAL_ADDRESS cb_base = rb.cb->GetGPUVirtualAddress() + u64(fslot) * kReblurMaxDispatches * kReblurCbStride;
+		u8* cb_cpu = rb.cb_ptr + u64(fslot) * kReblurMaxDispatches * kReblurCbStride;
 		D3D12_GPU_VIRTUAL_ADDRESS prev_cb = 0;
 		if (n_disp > kReblurMaxDispatches)
 		{
@@ -8092,7 +9180,7 @@ namespace
 		{
 			const nrd::DispatchDesc& dd = dispatches[di];
 			NrdPass rec;
-			rec.pso = s_rb.psos[dd.pipelineIndex];
+			rec.pso = rb.psos[dd.pipelineIndex];
 			rec.gw = dd.gridWidth;
 			rec.gh = dd.gridHeight;
 			if (dd.constantBufferDataSize && dd.constantBufferData)
@@ -8115,22 +9203,22 @@ namespace
 				dx12::Resource* rptr = nullptr;
 				switch (rd.type)
 				{
-				case nrd::ResourceType::PERMANENT_POOL: slot = rd.indexInPool; rptr = s_rb.pool[slot]; break;
-				case nrd::ResourceType::TRANSIENT_POOL: slot = s_rb.perm + rd.indexInPool; rptr = s_rb.pool[slot]; break;
-				case nrd::ResourceType::IN_VIEWZ: slot = pool_n + 0; rptr = s_rb.viewz; break;
-				case nrd::ResourceType::IN_NORMAL_ROUGHNESS: slot = pool_n + 1; rptr = s_rb.norm; break;
-				case nrd::ResourceType::IN_MV: slot = pool_n + 2; rptr = s_rb.mv; break;
-				case nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST: slot = pool_n + 3; rptr = s_rb.rad; break;
-				case nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST: slot = pool_n + 4; rptr = s_rb.out; break;
+				case nrd::ResourceType::PERMANENT_POOL: slot = rd.indexInPool; rptr = rb.pool[slot]; break;
+				case nrd::ResourceType::TRANSIENT_POOL: slot = rb.perm + rd.indexInPool; rptr = rb.pool[slot]; break;
+				case nrd::ResourceType::IN_VIEWZ: slot = pool_n + 0; rptr = rb.viewz; break;
+				case nrd::ResourceType::IN_NORMAL_ROUGHNESS: slot = pool_n + 1; rptr = rb.norm; break;
+				case nrd::ResourceType::IN_MV: slot = pool_n + 2; rptr = rb.mv; break;
+				case nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST: slot = pool_n + 3; rptr = rb.rad; break;
+				case nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST: slot = pool_n + 4; rptr = rb.out; break;
 				default:
 					Msg("! RTX: NRD REBLUR asks for resource type %u", u32(rd.type));
 					return false;
 				}
-				if (!s_rb_logged && rptr)
+				if (!rb.logged && rptr)
 				{
 					const D3D12_RESOURCE_DESC nd = rptr->Native()->GetDesc();
 					Msg("* RTX: REBLUR dispatch %u (%s): res type %u, %s, flags 0x%x, fmt %u", di,
-					    nrd::GetInstanceDesc(*s_rb.inst)->pipelines[dd.pipelineIndex].shaderIdentifier, u32(rd.type),
+					    nrd::GetInstanceDesc(*rb.inst)->pipelines[dd.pipelineIndex].shaderIdentifier, u32(rd.type),
 					    rd.descriptorType == nrd::DescriptorType::TEXTURE ? "srv" : "uav", u32(nd.Flags), u32(nd.Format));
 				}
 				if (rd.descriptorType == nrd::DescriptorType::TEXTURE)
@@ -8152,7 +9240,7 @@ namespace
 			}
 			passes.push_back(rec);
 		}
-		s_rb_logged = true;
+		rb.logged = true;
 		return true;
 	}
 
@@ -8216,6 +9304,54 @@ namespace
 			l->Dispatch(p.gw, p.gh, 1);
 		}
 	}
+
+	// RTX: NRD spatial reconstruction of the volumetric light field. Each slice has a constant guide depth
+	// and a checkerboard material ID so kernels cannot mix adjacent atlas tiles. Froxel temporal accumulation stays
+	// separate: NRD's surface reprojection is inapplicable to air and would trail the moving player light.
+	u32 denoise_fog_lights(bool reset)
+	{
+		if (!create_pipeline(L"rt_fog_nrd_pack.hlsl", s_fn_pso, s_fn_failed) ||
+		    !ensure_reblur(kFogX * kVolTiles, kFogY * kVolTiles, s_fog_rb))
+			return 0xFFFFFFFFu;
+		s_fog_rb.volume = true;
+		std::vector<NrdPass> passes;
+		if (!rb_prepare(passes, nullptr, reset, 201.f, s_fog_rb)) return 0xFFFFFFFFu;
+		std::array<float, kConstants> c = {};
+		u32* cu = reinterpret_cast<u32*>(c.data());
+		cu[0] = s_fl_srv[2].index;
+		cu[1] = s_fog_rb.rad_uav.index; cu[2] = s_fog_rb.viewz_uav.index;
+		cu[3] = s_fog_rb.norm_uav.index; cu[4] = s_fog_rb.mv_uav.index;
+		dx12::Resource* input = s_fl_tex[2];
+		dx12::Resource* rad = s_fog_rb.rad; dx12::Resource* viewz = s_fog_rb.viewz;
+		dx12::Resource* norm = s_fog_rb.norm; dx12::Resource* mv = s_fog_rb.mv; dx12::Resource* out = s_fog_rb.out;
+		ID3D12PipelineState* pso = s_fn_pso;
+		ID3D12RootSignature* root = s_root; ID3D12RootSignature* nrd_root = s_fog_rb.root;
+		ID3D12DescriptorHeap* heap = HW.pContext->ShaderVisibleHeap();
+		ID3D12DescriptorHeap* cpu_heap = s_fog_rb.cpu_heap; const UINT inc = s_fog_rb.cpu_inc;
+		RCache.OnFrameEnd();
+		HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
+			r.Transition(input, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+			for (auto* t : {rad, viewz, norm, mv}) r.Transition(t, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			auto* l = r.List();
+			l->SetDescriptorHeaps(1, &heap); l->SetComputeRootSignature(root); l->SetPipelineState(pso);
+			l->SetComputeRoot32BitConstants(0, kConstants, c.data(), 0);
+			l->Dispatch((kFogX*kVolTiles+7)/8, (kFogY*kVolTiles+7)/8, 1);
+			rb_record(r, passes, nrd_root, cpu_heap, inc);
+			r.Transition(out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		});
+		RCache.OnFrameEnd();
+		return s_fog_rb.out_srv.index;
+	}
+
+	void release_fog_denoiser()
+	{
+		release_reblur(s_fog_rb);
+		release_reblur_views(s_fog_rb);
+	}
+#else
+	u32 denoise_fog_lights(bool) { return 0xFFFFFFFFu; }
+	void release_fog_denoiser() {}
+
 #endif
 
 	void ensure_gip_timer()
@@ -8379,13 +9515,13 @@ bool gip(CRenderTarget* t)
 		cu[31] = s_sharc_uav[0].index; cu[32] = s_sharc_uav[1].index; cu[33] = s_sharc_uav[2].index;
 		cu[34] = kSharcCapacity;
 		c[35] = _max(ps_rtx_sharc_scale, 1.f);
-		c[36] = 0.f;
+		c[36] = 1.f; // RTX: sky / bounce shares, set for the final gather below
 		cu[37] = u32(_max(1, _min(ps_rtx_sharc_bounces, 6)));
 		c[38] = compute_terrain_high_dist();
-		c[39] = 0.f;
+		c[39] = 1.f;
 		c[40] = s_gip_prev_pos.x; c[41] = s_gip_prev_pos.y; c[42] = s_gip_prev_pos.z;
 		// RTX: the cache holds only indirect light now (direct light is evaluated at every query), so a shorter
-		// window responds faster than the 64-frame window used before. Values of NVIDIA's RTXGI sample.
+		// window responds faster without the noise fought with 64 frames. Values of NVIDIA's RTXGI sample.
 		cu[43] = 24u; // accumulation window (frames)
 		cu[44] = 64u; // stale frames before eviction
 		cu[45] = 0u; cu[46] = 0u; cu[47] = 0u;
@@ -8397,9 +9533,13 @@ bool gip(CRenderTarget* t)
 	sharc_constants(rc, kSharcCapacity, 1u, 1u, 0u);
 	reinterpret_cast<u32*>(rc.data())[45] = clear ? 1u : 0u;
 	sharc_constants(gc, rw, rh, scale, s_gip_raw.uav.index);
-	reinterpret_cast<u32*>(gc.data())[45] = u32(_max(1, _min(ps_rtx_gi_pixel_rays, 4)));
-	reinterpret_cast<u32*>(gc.data())[46] = ps_rtx_gi_pixel_grass ? 1u : 0u;
+	reinterpret_cast<u32*>(gc.data())[45] = u32(_max(1, _min(ps_rtx_gi_pixel_rays, 4))) | (u32(_max(0.f, _min(ps_rtx_gi_bleed, 8.f)) * 100.f + 0.5f) << 8) | (u32(_max(0.f, _min(ps_rtx_gi_bleed_sky, 8.f)) * 100.f + 0.5f) << 18);
+	gc[36] = ps_rtx_gi_sky; gc[39] = ps_rtx_gi_bounce; // RTX
+	reinterpret_cast<u32*>(gc.data())[46] = (ps_rtx_gi_pixel_grass ? 1u : 0u) | ((ps_rtx_gi_shade & 2) ? 2u : 0u) | ((ps_rtx_gi_shade & 8) ? 4u : 0u) | ((ps_rtx_gi_shade & 16) ? 8u : 0u); // bit 1 short segments; debug 8 bounces only, 16 sky only
 	reinterpret_cast<u32*>(gc.data())[47] = ps_rtx_gi_pixel_gbuf ? 1u : 0u;
+	// RTX: rt_gi_shade 32: GI misses read the old ambient cubemap (comparison); update pass and gather alike
+	reinterpret_cast<u32*>(gc.data())[47] |= (ps_rtx_gi_shade & 32) ? 2u : 0u;
+	reinterpret_cast<u32*>(uc.data())[47] |= (ps_rtx_gi_shade & 32) ? 2u : 0u;
 
 	const u32 curr_idx = s_gip_frame & 1u;
 	const u32 prev_idx = curr_idx ^ 1u;
@@ -8835,10 +9975,10 @@ void light_shadows(xr_vector<light*>& shadowed, u32 n_point, u32 n_spot)
 		LightRef r = {};
 		r.L = L;
 		r.group = gidx;
-		r.skip_smap = !vol;
+		r.skip_smap = !vol || fog_light_replaced(L);
 		r.rect_ok = rect_ok;
 		s_light_call.push_back(r);
-		if (vol)
+		if (!r.skip_smap)
 			s_lstat_cur.vol_kept++;
 		else
 			s_lstat_cur.maps_skipped++;
@@ -9210,8 +10350,9 @@ bool patch_sun_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched)
 
 	xr_string body;
 	const u32 count = replace_shadow_calls(text, "rtx_sun_shadow( PS, I.hpos.xy )", body);
-	xr_string out = "Texture2D<float> s_rtx_sun;\n"
-	                "uniform float4 rtx_sun; // x: 1 the ray traced mask replaces the cascaded shadow map (r4_rtx); y: 1 NRD SIGMA sqrt shadow\n"
+	xr_string out = "#define RTX_SUN_DECL\n"
+	                "Texture2D<float> s_rtx_sun;\n"
+	                "uniform float4 rtx_sun; // x: 1 the ray traced mask replaces the cascaded shadow map (r4_rtx); y: 1 NRD SIGMA sqrt shadow; z: leaf transmission glow\n"
 	                "float rtx_sun_mask_sample(float2 pix) { float v = s_rtx_sun.Load(int3(pix, 0)); return rtx_sun.y > 0.5f ? v * v : v; }\n"
 	                "#define rtx_sun_shadow(ps_, pix_) (rtx_sun.x > 0.5f ? rtx_sun_mask_sample((pix_)) : shadow(ps_))\n"
 	                "#line 1\n";
@@ -9223,6 +10364,39 @@ bool patch_sun_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched)
 	}
 	patched.swap(out);
 	Msg("* RTX: %s: the sun's shadow read through rtx_sun_shadow (%u place(s))", base, count);
+	return true;
+}
+
+// RTX: Atmospherics' lmodel.h: a leaf or grass blade between the camera and the sun glows with the sunlight that
+// comes through it. The term (leaf colour x forward lobe toward the sun) rides on the sun pass's ray traced mask, which
+// already lets the sun through the other leaves on the way (rt_foliage_trans), so a crown glows at its thin edges and
+// stays dark in its dense core. The weak view-only SSS() of the raster depends on GAMMA's fake up-normals of foliage.
+// Only in the sun passes (RTX_SUN_DECL, from patch_sun_shader) and while rtx_sun.x is 1.
+bool patch_lmodel_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched)
+{
+	LPCSTR base = file;
+	for (LPCSTR p = file; *p; ++p)
+		if (*p == '\\' || *p == '/')
+			base = p + 1;
+	if (stricmp(base, "lmodel.h"))
+		return false;
+	xr_string text(data, size);
+	if (text.find("RTX_SUN_DECL") != xr_string::npos)
+		return false;
+	const char* from = "light += subsurface * albedo;";
+	const size_t at = text.find(from);
+	if (at == xr_string::npos)
+	{
+		Msg("! RTX: lmodel.h: no flora SSS term, the leaves don't get the ray traced transmission glow");
+		return false;
+	}
+	const size_t eol = text.find('\n', at);
+	text.insert(eol == xr_string::npos ? text.size() : eol + 1,
+	            "#ifdef RTX_SUN_DECL\n"
+	            "        if (rtx_sun.x > 0.5f) light += albedo * (rtx_sun.z * pow(saturate(dot(-V, L)), 3.0f)); // RTX: sun through the leaf\n"
+	            "#endif\n");
+	patched.swap(text);
+	Msg("* RTX: lmodel.h: leaves and grass glow with the sun through them (rtx_sun.z)");
 	return true;
 }
 
@@ -9443,16 +10617,26 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 				"        // apart cannot give the dark depth of grass and undergrowth. Full for flora, rt_gi_hemi share elsewhere.\n"
 				"        // RTX: per-pixel indirect diffuse from the SHaRC cache replaces the probes where it is valid\n"
 				"        float4 _rtx_gp = (rtx_gip.x > 0.5f) ? s_rtx_gip.SampleLevel(smp_linear, _rtx_refl_uv, 0) : 0.0f;\n"
-				"        if (_rtx_gp.a > 0.5f) { _rtx_irr = _rtx_gp.rgb * rtx_gi.y; _rtx_cov = m_flora ? rtx_refl_extra.y : 1.0f; }\n"
+				"        if (_rtx_gp.a > 0.5f) { _rtx_irr = _rtx_gp.rgb * rtx_gi.y; _rtx_cov = m_flora ? rtx_refl_extra.y : 1.0f; _rtx_ao_gi_scale = lerp(1.0f, rtx_gip.y, _rtx_cov); }\n"
 				"        else _rtx_irr *= lerp(1.0f, vis, m_flora ? 1.0f : rtx_ao.w);\n"
-				"        env_d = lerp(_rtx_env_raster, _rtx_irr + amb_col_lin * rtx_gi_origin0.w, _rtx_cov);\n"
+				"        // RTX: artistic knobs. rt_gi_flora_shade darkens the RT indirect light\n"
+				"        // on grass and leaves by the baked sky visibility (vis^k), the self-shadowing the raster AO gives undergrowth.\n"
+				"        // rt_gi_contrast spreads RT indirect light around the open-sky irradiance (L' = Lsky * (L/Lsky)^c): shade gets\n"
+				"        // darker, open ground keeps its light; sun, sky, fog and reflections are not touched.\n"
+				"        if (m_flora && rtx_refl_extra.z > 0.0f) _rtx_irr *= pow(saturate(vis), rtx_refl_extra.z);\n"
+				"        if (abs(rtx_refl_extra.w - 1.0f) > 1e-3f)\n"
+				"        {\n"
+				"            float3 _rtx_up = SRGBToLinear(lerp(env_s0.SampleLevel(smp_base, float3(0.001f, 1.0f, 0.001f), CUBE_MIPS).rgb,\n"
+				"                                                env_s1.SampleLevel(smp_base, float3(0.001f, 1.0f, 0.001f), CUBE_MIPS).rgb, env_color.w)) * env_col_lin + amb_col_lin;\n"
+				"            const float3 _rtx_lw = float3(0.2126f, 0.7152f, 0.0722f);\n"
+				"            float _rtx_t = dot(_rtx_irr, _rtx_lw) / max(dot(_rtx_up, _rtx_lw), 1e-5f);\n"
+				"            _rtx_irr *= min(pow(max(_rtx_t, 1e-4f), rtx_refl_extra.w - 1.0f), 4.0f);\n"
+				"        }\n"
+				"        env_d = lerp(_rtx_env_raster, _rtx_irr + amb_col_lin * ((_rtx_gp.a > 0.5f && rtx_gip.z > 0.5f) ? 0.0f : rtx_gi_origin0.w), _rtx_cov); // flat fill only on fallbacks\n"
 				"        _rtx_env_rt = env_d;\n"
 				"        // RTX: how much darker the probes find this spot than the raster ambient; dims the sky-cubemap specular\n"
 				"        // below, which otherwise makes rough walls and ceilings in rooms glow with sky at grazing angles (far surfaces)\n"
 				"        _rtx_gi_specocc = saturate(dot(env_d, float3(0.3f, 0.6f, 0.1f)) / max(dot(_rtx_env_raster, float3(0.3f, 0.6f, 0.1f)), 1e-4f));\n"
-				"        float _rtx_sky_l = max(dot(env_col_lin, float3(0.333f, 0.333f, 0.333f)), 1e-3f);\n"
-				"        float _rtx_gi_l = dot(_rtx_irr, float3(0.333f, 0.333f, 0.333f));\n"
-				"        _rtx_gi_ao_atten = lerp(1.0f, lerp(0.35f, 1.0f, saturate(_rtx_gi_l / _rtx_sky_l)), _rtx_cov);\n"
 				"    }\n"
 				"#endif\n";
 			t.replace(p_amb, strlen(k_amb), ambient_block);
@@ -9549,7 +10733,7 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 
 	const bool has_hud_mask = (text.find("HudMask") != xr_string::npos);
 	{
-		const xr_string pre_hm = xr_string("\n\t_rtx_refl_uv = I.tc0.xy;\n\t_rtx_refl_hud_mv = ") + (has_hud_mask ? "HudMask;\n\t" : "0.0f;\n\t");
+		const xr_string pre_hm = xr_string("\n\t_rtx_refl_uv = I.tc0.xy;\n\t_rtx_ao_gi_scale = 1.0f;\n\t_rtx_refl_hud_mv = ") + (has_hud_mask ? "HudMask;\n\t" : "0.0f;\n\t");
 		text.insert(hm_start, pre_hm);
 		hm_end += pre_hm.size();
 	}
@@ -9573,7 +10757,6 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 		gi_inject += "\t\thdiffuse = lerp(_rtx_diff, hdiffuse, saturate(HudMask));\n";
 	else
 		gi_inject += "\t\thdiffuse = _rtx_diff;\n";
-	gi_inject += "\t\t_rtx_gi_ao_atten = lerp(1.0f, 0.6f, _rtx_cov);\n";
 	gi_inject += "\t}\n";
 	text.insert(hm_end, gi_inject);
 	hm_end += gi_inject.size();
@@ -9712,14 +10895,14 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 	      "#define RTX_AO_COMBINE 1\n"
 	      "Texture2D<float> s_rtx_ao;\n"
 	      "Texture2D<float4> s_rtx_gip;\n"
-	      "uniform float4 rtx_gip; // x: per-pixel SHaRC GI active\n"
+	      "uniform float4 rtx_gip; // x: per-pixel SHaRC GI active, y: rt_ao_gi\n"
 	      "uniform float4 rtx_ao;         // x: active (>0.5), y: terrain push (m), z: terrain high dist (m), w: rt_gi_hemi\n"
 	      "uniform float4 ssfx_terrain_offset;\n"
-	      "static float _rtx_gi_ao_atten = 1.0f;\n"
+	      "static float _rtx_ao_gi_scale = 1.0f;\n"
 	      "Texture2D<float4> s_rtx_refl;\n"
 	      "uniform float4 rtx_refl;       // x: active (>0.5), y: smooth, z: metal, w: intensity\n"
 	      "uniform float4 rtx_refl_wpn;   // x: smooth, y: metal, z: intensity, w: debug (0..4)\n"
-	      "uniform float4 rtx_refl_extra; // x: max_roughness, y: rt_gi_flora\n"
+	      "uniform float4 rtx_refl_extra; // x: max_roughness, y: rt_gi_flora, z: rt_gi_flora_shade, w: rt_gi_contrast\n"
 	      "static float2 _rtx_refl_uv = 0.0f;\n"
 	      "static float _rtx_refl_hud_mv = 0.0f;\n"
 	      "static float3 _rtx_refl_dbg_out = 0.0f;\n"
@@ -9808,6 +10991,7 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 	      "float _rtx_eval_ao(float2 uv, float hud_mask, float raster_ao) {\n"
 	      "    if (rtx_ao.x <= 0.5f) return raster_ao;\n"
 	      "    float ao = s_rtx_ao.SampleLevel(smp_linear, uv, 0);\n"
+	      "    ao = lerp(1.0f, ao, saturate(_rtx_ao_gi_scale));\n"
 	      "    return lerp(ao, raster_ao, saturate(hud_mask));\n"
 	      "}\n"
 	      "#line 1\n";
@@ -9901,12 +11085,22 @@ void reload_shaders()
 	s_ao_failed = false;
 	s_ao_temp_failed = false;
 	s_ao_spat_failed = false;
+	safe_release(s_vol_pso);
+	s_vol_failed = false;
+	safe_release(s_fog_pso);
+	s_fog_failed = false;
+	safe_release(s_fl_pso);
+	s_fl_failed = false;
+	safe_release(s_fn_pso); s_fn_failed = false;
+	s_fl_last_frame = 0;
+	s_vol_reset = true;
 	safe_release(s_su_pso); safe_release(s_sr_pso); safe_release(s_gp_pso); safe_release(s_gt_pso); safe_release(s_gs_pso);
 	s_su_failed = s_sr_failed = s_gp_failed = s_gt_failed = s_gs_failed = false;
 	safe_release(s_gn_pso); safe_release(s_go_pso);
 	s_gn_failed = s_go_failed = false;
 #ifdef XR_NRD_SDK
 	s_rb.failed = false; // retry REBLUR after a reload
+	s_fog_rb.failed = false; s_fog_rb.have_prev = false;
 #endif
 	s_gip_reset = true;
 	s_sun_hist_reset = true;
@@ -9935,6 +11129,8 @@ void release()
 	release_sun_soft();
 	release_refl_all();
 	release_ao_all();
+	release_vol_all();
+	release_fog_all();
 	release_gip_all();
 	release_water_all();
 #ifdef XR_NRD_SDK
@@ -10258,7 +11454,7 @@ void gi_frame(CRenderTarget* t)
 	const u32 gi_frame_idx = s_gi_frame++;
 	// RTX: probe rays skip dynamic objects (NPCs, items). A closed NPC mesh right next to a probe disabled it or made
 	// it dark, and as NPCs walked around (companions follow the player) dark probe-cell patches travelled and flickered
-	// near the camera. Dynamic objects still cast sun shadows; their contact darkening comes from RTAO.
+	// near the camera. Dynamic objects still cast sun shadows; their contact darkening is for the near-field pass.
 	const u32 mask = kMaskStatic | (ps_rtx_trees ? kMaskTrees : 0) | (ps_rtx_grass ? kMaskGrass : 0);
 	float gc[12] = {};
 	u32* gcu = reinterpret_cast<u32*>(gc);
@@ -10441,8 +11637,8 @@ void set_gi_combine_constants()
 	RCache.set_c("rtx_gi_origin1", float(s_gi_origin[1].x), float(s_gi_origin[1].y), float(s_gi_origin[1].z), (ps_rtx_gi_brdf ? 1.f : 0.f) + 2.f * float(ps_rtx_gi_ambient_only));
 	RCache.set_c("rtx_refl", refl_active() ? 1.f : 0.f, ps_rtx_refl_smooth, ps_rtx_refl_metal, ps_rtx_refl_intensity);
 	RCache.set_c("rtx_refl_wpn", ps_rtx_refl_weapon_smooth, ps_rtx_refl_weapon_metal, ps_rtx_refl_weapon, float(ps_rtx_refl_debug));
-	RCache.set_c("rtx_refl_extra", ps_rtx_refl_max_roughness, ps_rtx_gi_flora, 0.f, 0.f);
-	RCache.set_c("rtx_gip", gip_active() ? 1.f : 0.f, 0.f, 0.f, 0.f);
+	RCache.set_c("rtx_refl_extra", ps_rtx_refl_max_roughness, ps_rtx_gi_flora, ps_rtx_gi_flora_shade, ps_rtx_gi_contrast);
+	RCache.set_c("rtx_gip", gip_active() ? 1.f : 0.f, ps_rtx_ao_gi, (ps_rtx_gi_shade & 1) ? 1.f : 0.f, 0.f);
 	RCache.set_c("rtx_ao", ao_active() ? 1.f : 0.f, compute_terrain_depth_push(), compute_terrain_high_dist(), ps_rtx_gi_hemi);
 }
 
@@ -10514,7 +11710,7 @@ void frame(CRenderTarget* t)
 	D3D12_GPU_VIRTUAL_ADDRESS env_cb = 0;
 	if (out)
 	{
-		const bool need_mats = ps_rtx_debug_view >= 6 && ps_rtx_debug_view <= 8;
+		const bool need_mats = (ps_rtx_debug_view >= 6 && ps_rtx_debug_view <= 8) || ps_rtx_debug_view == 12;
 		scene_reads(reads, need_mats);
 		if (ps_rtx_debug_view >= 9 && ps_rtx_debug_view <= 10 && s_gi_irr && s_gi_dist && s_gi_state)
 		{
@@ -10620,6 +11816,17 @@ bool refl_will_run() { return false; }
 bool refl_active() { return false; }
 bool reflections(CRenderTarget*) { return false; }
 bool ao_active() { return false; }
+bool sun_vol_active() { return false; }
+bool fog_active() { return false; }
+bool fog_shafts_active() { return false; }
+void fog_volume(CRenderTarget*) {}
+bool patch_fog_shader(LPCSTR, LPCSTR, u32, xr_string&) { return false; }
+bool patch_fog_users(LPCSTR, xr_string&) { return false; }
+bool patch_lmodel_shader(LPCSTR, LPCSTR, u32, xr_string&) { return false; }
+void sun_volume(CRenderTarget*) {}
+void sun_volume_bind(ShaderElement*) {}
+void sun_volume_constants() {}
+bool patch_sun_vol_shader(LPCSTR, LPCSTR, u32, xr_string&) { return false; }
 bool ao(CRenderTarget*) { return false; }
 bool gip(CRenderTarget*) { return false; }
 bool gip_active() { return false; }
@@ -10632,6 +11839,7 @@ bool patch_light_shader(LPCSTR, LPCSTR, u32, xr_string&) { return false; }
 void light_shadows(xr_vector<light*>&, u32, u32) {}
 bool light_trace(light*) { return false; }
 bool light_skip_smap(light*) { return false; }
+bool fog_light_replaced(light*) { return false; }
 bool light_mask(light*) { return false; }
 bool patch_combine_shader(LPCSTR, LPCSTR, u32, xr_string&) { return false; }
 void level_loaded() {}

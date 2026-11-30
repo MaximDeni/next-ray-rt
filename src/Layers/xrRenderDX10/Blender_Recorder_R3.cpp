@@ -265,6 +265,26 @@ void CBlender_Compile::r_End()
 	SetMapping();
 	dest.constants = DEV->_CreateConstantTable(ctable);
 	dest.state = DEV->_CreateState(RS.GetContainer());
+#ifdef USE_DX12
+	// RTX: a pass whose shaders read the ray traced fog or sun visibility gets the texture, also the passes
+	// that .s scripts in the game's archives build (water, fog portals, LQ models, the volumetric sun)
+	{
+		static const char* kRtxTex[][2] = { { "s_rtx_fog", "$user$rtx_fog" }, { "s_rtx_vol", "$user$rtx_vol" },
+		                                    { "s_rtx_haze", "$user$rtx_haze" }, { "s_rtx_fog_far", "$user$rtx_fog_far" } };
+		for (const auto& e : kRtxTex)
+		{
+			R_constant* C = ctable.get(e[0]);
+			if (!C || C->type != RC_dx10texture)
+				continue;
+			bool have = false;
+			for (const auto& t : passTextures)
+				if (t.first == C->samp.index)
+					have = true;
+			if (!have)
+				r_dx10Texture(e[0], e[1]);
+		}
+	}
+#endif
 	dest.T = DEV->_CreateTextureList(passTextures);
 	dest.C = 0;
 	ref_matrix_list temp(0);

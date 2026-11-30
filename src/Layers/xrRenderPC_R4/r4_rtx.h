@@ -35,6 +35,18 @@ namespace rtx
 	bool gip(CRenderTarget* t); // SHaRC cache + per-pixel indirect diffuse -> $user$rtx_gip
 	bool gip_active();
 	bool ao(CRenderTarget* t); // ray traced ambient occlusion before combine_1 (replaces phase_ssfx_ao)
+	void sun_volume(CRenderTarget* t); // sun visibility grid for the volumetric sun shafts (after sun_shadows)
+	bool sun_vol_active();
+	void sun_volume_bind(ShaderElement* E); // accum_direct_volumetric: s_rtx_vol into the pass's texture list
+	void sun_volume_constants(); // accum_direct_volumetric: rtx_vol uniform
+	bool patch_sun_vol_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched); // accum_volumetric_sun.ps
+	void fog_volume(CRenderTarget* t); // ray traced fog colour after sun_volume
+	bool fog_active();
+	bool fog_light_replaced(light* L);
+	bool fog_shafts_active(); // the sun shafts' integrals were written by the fog this frame
+	bool patch_fog_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched); // screenspace_fog.h
+	bool patch_fog_users(LPCSTR file, xr_string& text);
+	bool patch_lmodel_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched); // lmodel.h leaf transmission // shaders blending the fog colour themselves (after the others)
 	void water_reset(); // start of the water passes of a frame: the SSS path unless water_begin succeeds
 	bool water_begin(CRenderTarget* t); // binds $user$rtx_water_gb; the caller then draws the water geometry (water SSR shader)
 	bool water_trace(CRenderTarget* t); // one mirror ray per water pixel into $user$rtx_water
@@ -108,3 +120,22 @@ extern int ps_rtx_ao_half;
 extern int ps_rtx_ao_rays;
 extern float ps_rtx_ao_radius;
 extern float ps_rtx_ao_intensity;
+extern float ps_rtx_ao_gi;
+extern int ps_rtx_sun_vol;
+extern int ps_rtx_foliage_trans;
+extern float ps_rtx_foliage_glow;
+extern float ps_rtx_foliage_trans_tree;
+extern float ps_rtx_foliage_trans_grass;
+extern float ps_rtx_foliage_trans_self;
+extern int ps_rtx_fog_debug;
+extern int ps_rtx_fog_fixes;
+extern float ps_rtx_fog_phase_g;
+extern float ps_rtx_fog_torch;
+extern int ps_rtx_fog_denoiser;
+extern int ps_rtx_fog_lights;
+extern float ps_rtx_fog_lights_gain;
+extern int ps_rtx_fog;
+extern float ps_rtx_fog_sun;
+extern float ps_rtx_fog_tint;
+extern float ps_rtx_fog_bright;
+extern int ps_rtx_fog_shafts;

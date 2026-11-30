@@ -254,8 +254,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
 				const float hit_t = rq.CommittedRayT();
 				const float3 hit_pos = origin + refl_spec * hit_t;
 				HitSurface surf;
+				const float cone = rt_refl_cone_width(g_inv_view_proj, g_cam_pos, ndc, float(g_full_h), depth / cos_view, hit_t, surf_m.rough);
 				const bool has_mat = rt_hit_surface(rq.CommittedInstanceID(), rq.CommittedGeometryIndex(), rq.CommittedPrimitiveIndex(),
-				                                    rq.CommittedTriangleBarycentrics(), rq.CommittedObjectToWorld3x4(), refl_spec, surf);
+				                                    rq.CommittedTriangleBarycentrics(), rq.CommittedObjectToWorld3x4(), refl_spec, surf, cone);
 				float3 hdr = 0.0f;
 				if (has_mat)
 					hdr = rt_shade_reflection_hit(surf, hit_pos, refl_spec, g_scene, g_mask);

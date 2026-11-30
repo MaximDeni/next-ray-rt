@@ -1,0 +1,369 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+	<string id="ui_mcm_menu_rtx">
+		<text>Трассировка лучей (RT)</text>
+	</string>
+	<string id="ui_mcm_rtx_about">
+		<text>Настройки трассировки лучей. Применяются сразу и сохраняются в user.ltx. Наведите мышь на название, чтобы прочитать пояснение.</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_general">
+		<text>Общее</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_enable">
+		<text>Трассировка лучей</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_enable_desc">
+		<text>Включает трассировку лучей (DXR 1.1). Выключено — обычный растр GAMMA. На видеокартах без DXR 1.1 не включается.\nПо умолчанию: вкл.. Команда консоли: rt_enable</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_shadows">
+		<text>Тени</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun">
+		<text>RT-тени от солнца</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_desc">
+		<text>Тени от солнца считаются лучами вместо карт теней: точные контакты и тени от дальних объектов.\nПо умолчанию: вкл.. Команда консоли: rt_sun</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_soft">
+		<text>Мягкие тени солнца</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_soft_desc">
+		<text>Полутень по размеру солнечного диска: тень резкая у основания и размывается с расстоянием.\nПо умолчанию: вкл.. Команда консоли: rt_sun_soft</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_angle">
+		<text>Угловой размер солнца</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_angle_desc">
+		<text>Ширина полутени солнечных теней в градусах. У настоящего солнца 0,53. Больше — мягче тени.\nПо умолчанию: 0,53. Команда консоли: rt_sun_angle</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_lights">
+		<text>RT-тени от ламп</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_lights_desc">
+		<text>Тени всех ламп и фонарей, у которых есть тени, считаются лучами.\nПо умолчанию: вкл.. Команда консоли: rt_lights</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_lights_soft">
+		<text>Мягкие тени ламп</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_lights_soft_desc">
+		<text>Полутень по размеру лампы у самых важных источников света.\nПо умолчанию: вкл.. Команда консоли: rt_lights_soft</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_light_radius">
+		<text>Размер лампы</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_light_radius_desc">
+		<text>Радиус светящегося диска лампы в метрах: чем больше, тем мягче полутень. Прожекторы x0,5, точечные x0,7 (не больше 0,35 м).\nПо умолчанию: 0,5. Команда консоли: rt_light_radius</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans">
+		<text>Просвет листвы</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_desc">
+		<text>Листья и трава пропускают часть солнца, тени от крон не сплошные.\nПо умолчанию: вкл.. Команда консоли: rt_foliage_trans</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_tree">
+		<text>Просвет крон</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_tree_desc">
+		<text>Сколько солнца проходит сквозь кроны деревьев на землю и предметы. 0 — сплошная тень.\nПо умолчанию: 0,3. Команда консоли: rt_foliage_trans_tree</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_grass">
+		<text>Просвет травы</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_grass_desc">
+		<text>Сколько солнца проходит сквозь траву на землю и предметы.\nПо умолчанию: 0,1. Команда консоли: rt_foliage_trans_grass</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_self">
+		<text>Свет внутри листвы</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_self_desc">
+		<text>Сколько солнца получают сами листья и трава в тени других листьев.\nПо умолчанию: 0,95. Команда консоли: rt_foliage_trans_self</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_glow">
+		<text>Свечение листвы на просвет</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_glow_desc">
+		<text>Солнце, видимое сквозь лист, когда смотришь против солнца. 0 — выключено.\nПо умолчанию: 0. Команда консоли: rt_foliage_glow</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_gi">
+		<text>Непрямой свет</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi">
+		<text>RT-непрямой свет (GI)</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_desc">
+		<text>Свет, отражённый от поверхностей и неба, считается лучами вместо растрового амбиента. Самый заметный и самый дорогой эффект.\nПо умолчанию: вкл.. Команда консоли: rt_gi</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel">
+		<text>Попиксельный GI</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_desc">
+		<text>Непрямой свет для каждого пикселя (кеш SHaRC). Выключено — только грубые пробы: быстрее, но размытее.\nПо умолчанию: вкл.. Команда консоли: rt_gi_pixel</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_half">
+		<text>GI в половинном разрешении</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_half_desc">
+		<text>Лучи GI в половинном разрешении. Заметно быстрее, качество почти не страдает.\nПо умолчанию: вкл.. Команда консоли: rt_gi_pixel_half</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_rays">
+		<text>Лучей GI на пиксель</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_rays_desc">
+		<text>Больше лучей — меньше шума, но дороже.\nПо умолчанию: 1. Команда консоли: rt_gi_pixel_rays</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_grass">
+		<text>Трава в лучах GI</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_grass_desc">
+		<text>Лучи GI задевают траву, поэтому в густой траве темнее. Дорого.\nПо умолчанию: выкл.. Команда консоли: rt_gi_pixel_grass</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_contrast">
+		<text>Контраст непрямого света</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_contrast_desc">
+		<text>Насколько места в тени темнее открытых. 1 — как посчитали лучи, больше — глубже тени. Солнце, небо и туман не меняются. Художественная настройка.\nПо умолчанию: 1,3. Команда консоли: rt_gi_contrast</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_flora_shade">
+		<text>Затенение зелени</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_flora_shade_desc">
+		<text>Затемняет непрямой свет в траве, кустах и кронах по запечённой видимости неба. 0 — выключено. Художественная настройка.\nПо умолчанию: 0,5. Команда консоли: rt_gi_flora_shade</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_intensity">
+		<text>Сила GI</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_intensity_desc">
+		<text>Общий множитель непрямого света.\nПо умолчанию: 1. Команда консоли: rt_gi_intensity</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_sky">
+		<text>Свет неба</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_sky_desc">
+		<text>Яркость неба в непрямом свете. 1 — как задано погодой.\nПо умолчанию: 1. Команда консоли: rt_gi_sky</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_bounce">
+		<text>Сила отскоков</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_bounce_desc">
+		<text>Яркость света, отражённого от поверхностей. Больше — светлее тени возле освещённых стен. Художественная настройка.\nПо умолчанию: 4. Команда консоли: rt_gi_bounce</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_bleed">
+		<text>Цветовой рефлекс</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_bleed_desc">
+		<text>Насыщенность цвета, который поверхности передают соседним. 1 — по текстурам, больше — заметнее окраска от цветных предметов.\nПо умолчанию: 2. Команда консоли: rt_gi_bleed</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_bleed_sky">
+		<text>Насыщенность дальнего света</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_bleed_sky_desc">
+		<text>Та же насыщенность для света неба и дальних отскоков.\nПо умолчанию: 4. Команда консоли: rt_gi_bleed_sky</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_flora">
+		<text>Доля RT GI на растительности</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_flora_desc">
+		<text>Сколько непрямого света траве и листьям даёт RT, остальное — растровый амбиент.\nПо умолчанию: 0,5. Команда консоли: rt_gi_flora</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_ambient">
+		<text>Ровная подсветка</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_ambient_desc">
+		<text>Доля ровного амбиента из погоды там, где лучи GI не дали ответа.\nПо умолчанию: 0,5. Команда консоли: rt_gi_ambient</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_lights">
+		<text>Лампы в GI</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_lights_desc">
+		<text>Лампы и костры дают отражённый свет и видны в отражениях.\nПо умолчанию: вкл.. Команда консоли: rt_gi_lights</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_lights_player">
+		<text>Фонарь игрока в GI</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_lights_player_desc">
+		<text>Фонарик игрока даёт отражённый от стен свет.\nПо умолчанию: вкл.. Команда консоли: rt_gi_lights_player</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_ao">
+		<text>Затенение</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao">
+		<text>RT-затенение (AO)</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_desc">
+		<text>Затенение углов и контактов лучами вместо экранного AO.\nПо умолчанию: вкл.. Команда консоли: rt_ao</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_half">
+		<text>AO в половинном разрешении</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_half_desc">
+		<text>Быстрее, края затенения мягче.\nПо умолчанию: выкл.. Команда консоли: rt_ao_half</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_rays">
+		<text>Лучей AO на пиксель</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_rays_desc">
+		<text>Больше лучей — меньше шума, но дороже.\nПо умолчанию: 2. Команда консоли: rt_ao_rays</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_radius">
+		<text>Радиус AO</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_radius_desc">
+		<text>Длина лучей AO в метрах: как далеко предметы затеняют друг друга.\nПо умолчанию: 1,25. Команда консоли: rt_ao_radius</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_intensity">
+		<text>Сила AO</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_intensity_desc">
+		<text>Насколько тёмным получается затенение.\nПо умолчанию: 2. Команда консоли: rt_ao_intensity</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_gi">
+		<text>AO поверх GI</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_gi_desc">
+		<text>Доля AO там, где работает попиксельный GI: он сам затеняет углы. 1 — углы затеняются дважды.\nПо умолчанию: 0,25. Команда консоли: rt_ao_gi</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_refl">
+		<text>Отражения</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl">
+		<text>RT-отражения</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_desc">
+		<text>Глянцевые отражения лучами вместо экранных отражений и кубмап.\nПо умолчанию: вкл.. Команда консоли: rt_refl</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_half">
+		<text>Отражения в половинном разрешении</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_half_desc">
+		<text>Быстрее, отражения мягче.\nПо умолчанию: выкл.. Команда консоли: rt_refl_half</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_max_roughness">
+		<text>Порог шероховатости</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_max_roughness_desc">
+		<text>Поверхности грубее порога отражают кубмапу. Больше — больше RT-отражений, но дороже.\nПо умолчанию: 0,75. Команда консоли: rt_refl_max_roughness</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_intensity">
+		<text>Сила отражений мира</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_intensity_desc">
+		<text>Множитель отражений на поверхностях мира.\nПо умолчанию: 1. Команда консоли: rt_refl_intensity</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_smooth">
+		<text>Гладкость мира</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_smooth_desc">
+		<text>Сдвиг шероховатости поверхностей: -1 матовые, 0 как в GAMMA, 1 зеркальные.\nПо умолчанию: 0. Команда консоли: rt_refl_smooth</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_metal">
+		<text>Отражающая способность мира</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_metal_desc">
+		<text>Сила отражения поверхностей: -1 без отражений, 0 как в GAMMA, 1 зеркало.\nПо умолчанию: 0. Команда консоли: rt_refl_metal</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_weapon">
+		<text>Сила отражений оружия</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_weapon_desc">
+		<text>Множитель отражений на оружии в руках.\nПо умолчанию: 1. Команда консоли: rt_refl_weapon</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water">
+		<text>RT-отражения воды</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_desc">
+		<text>Отражения в воде лучами вместо экранных отражений SSS.\nПо умолчанию: вкл.. Команда консоли: rt_refl_water</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_half">
+		<text>Вода в половинном разрешении</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_half_desc">
+		<text>Лучи отражений воды в половинном разрешении. Быстрее.\nПо умолчанию: выкл.. Команда консоли: rt_refl_water_half</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_intensity">
+		<text>Сила отражений воды</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_intensity_desc">
+		<text>Множитель отражений воды. 1 — по Френелю, как в SSS.\nПо умолчанию: 1. Команда консоли: rt_refl_water_intensity</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_distort">
+		<text>Искажение волнами</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_distort_desc">
+		<text>Насколько волны сдвигают отражение. 1 — как в SSS, 0 — ровное зеркало.\nПо умолчанию: 1. Команда консоли: rt_refl_water_distort</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_soft">
+		<text>Мягкость отражений воды</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_soft_desc">
+		<text>0 — резкое отражение лучами, 1 — размытие и цвет как в SSS.\nПо умолчанию: 0,5. Команда консоли: rt_refl_water_soft</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_fog">
+		<text>Туман</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog">
+		<text>RT-туман</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_desc">
+		<text>Туман освещается солнцем, небом и лампами с RT-тенями: видны лучи и тени от деревьев в тумане.\nПо умолчанию: вкл.. Команда консоли: rt_fog</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_density">
+		<text>Плотность тумана</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_density_desc">
+		<text>Множитель плотности тумана. 1 — по видимости из погоды.\nПо умолчанию: 0,1. Команда консоли: rt_fog_density</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_bright">
+		<text>Яркость тумана</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_bright_desc">
+		<text>Общая яркость света в тумане. Меньше — меньше дымки вблизи.\nПо умолчанию: 0,2. Команда консоли: rt_fog_bright</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_sun">
+		<text>Солнце в тумане</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_sun_desc">
+		<text>Сила солнечного света, рассеянного в тумане (солнечные лучи).\nПо умолчанию: 0,3. Команда консоли: rt_fog_sun</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_tint">
+		<text>Цвет тумана из погоды</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_tint_desc">
+		<text>Насколько свет тумана окрашен цветом тумана из погоды.\nПо умолчанию: 0,5. Команда консоли: rt_fog_tint</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_phase_g">
+		<text>Рассеяние вперёд</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_phase_g_desc">
+		<text>Насколько ярче туман, когда смотришь в сторону солнца или лампы. 0 — одинаково во все стороны.\nПо умолчанию: 0,5. Команда консоли: rt_fog_phase_g</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_shafts">
+		<text>Лучи в самом тумане</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_shafts_desc">
+		<text>Солнечные лучи считаются в марше тумана. Выключено — их рисует Atmospherics по RT-сетке видимости.\nПо умолчанию: вкл.. Команда консоли: rt_fog_shafts</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_vol">
+		<text>RT-сетка видимости солнца</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_vol_desc">
+		<text>Объёмные солнечные лучи по сетке видимости, посчитанной лучами.\nПо умолчанию: вкл.. Команда консоли: rt_sun_vol</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_lights">
+		<text>Лампы в тумане</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_lights_desc">
+		<text>Лампы и костры подсвечивают туман вокруг себя.\nПо умолчанию: вкл.. Команда консоли: rt_fog_lights</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_lights_gain">
+		<text>Яркость ламп в тумане</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_lights_gain_desc">
+		<text>Множитель свечения тумана от ламп.\nПо умолчанию: 0,32. Команда консоли: rt_fog_lights_gain</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_torch">
+		<text>Фонарь в тумане</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_torch_desc">
+		<text>Сила свечения тумана в луче фонарика.\nПо умолчанию: 0,25. Команда консоли: rt_fog_torch</text>
+	</string>
+</string_table>

@@ -481,7 +481,7 @@ Fvector4 ps_s3ds_param_4 = { 0, 0, 0, 0 };
 float hud_fov_aim_factor = 0;
 
 // Screen Space Shaders Stuff
-Fvector4 ps_ssfx_floravariation = { 0.025, 0.1, 0.025, 0.05 }; // Grass Int, Grass Freq, Foliage Int, Foliage Freq ( 0.025, 0.1, 0.03, 0.05 )
+Fvector4 ps_ssfx_floravariation = { 0.025, 0.1, 0.025, 0.05 }; // Grass Int, Grass Freq, Foliage Int, Foliage Freq ( 0., 0.1, 0.03, 0.05 )
 Fvector4 ps_ssfx_motionblur = { 6, 0, 0, 0 }; // Samples, Intensity, Only HUD, -
 Fvector4 ps_ssfx_taa = { 1, 0.5f, 0.6f, 0 }; // Enable, Jitter, Sharpness, -
 Fvector4 ps_ssfx_fog = { 8, 1.3f, 0.1f, 0 }; // Height, Density, SunColor, -
@@ -793,7 +793,7 @@ extern int ps_rtx_gi_brdf;
 extern int ps_rtx_gi_ambient_only;
 extern int ps_rtx_gi_lights;
 extern float ps_rtx_gi_hemi;
-extern float ps_rtx_gi_flora;
+extern float ps_rtx_gi_flora, ps_rtx_gi_flora_shade, ps_rtx_gi_contrast;
 extern int ps_rtx_gi_pixel;
 extern int ps_rtx_gi_pixel_half;
 extern int ps_rtx_gi_pixel_rays;
@@ -827,6 +827,28 @@ extern int ps_rtx_ao_half;
 extern int ps_rtx_ao_rays;
 extern float ps_rtx_ao_radius;
 extern float ps_rtx_ao_intensity;
+extern float ps_rtx_ao_gi;
+extern int ps_rtx_sun_vol;
+extern int ps_rtx_foliage_trans;
+extern float ps_rtx_foliage_glow;
+extern float ps_rtx_foliage_trans_tree;
+extern float ps_rtx_foliage_trans_grass;
+extern float ps_rtx_foliage_trans_self;
+extern int ps_rtx_fog_debug;
+extern int ps_rtx_fog_fixes;
+extern float ps_rtx_fog_phase_g;
+extern float ps_rtx_fog_torch;
+extern int ps_rtx_fog_denoiser;
+extern int ps_rtx_fog_lights;
+extern float ps_rtx_fog_lights_gain;
+extern int ps_rtx_gi_shade;
+extern float ps_rtx_fog_density;
+extern float ps_rtx_gi_sky, ps_rtx_gi_bounce, ps_rtx_gi_bleed, ps_rtx_gi_bleed_sky;
+extern int ps_rtx_fog;
+extern float ps_rtx_fog_sun;
+extern float ps_rtx_fog_tint;
+extern float ps_rtx_fog_bright;
+extern int ps_rtx_fog_shafts;
 namespace rtx
 {
 void rebuild();
@@ -1652,7 +1674,7 @@ void xrRender_initconsole()
 	CMD1(CCC_Dx12Stats, "stat_dx12");
 	CMD1(CCC_PixCapture, "pix_capture"); // RTX: PIX GPU capture of the next frame(s), needs -pix
 	CMD4(CCC_Integer, "rt_enable", &ps_rtx_enable, 0, 1); // RTX: ray tracing (DXR 1.1)
-	CMD4(CCC_IntegerNotSaved, "rt_debug_view", &ps_rtx_debug_view, 0, 11); // RTX: debug views (r4_rtx.h, 11: RTAO)
+	CMD4(CCC_IntegerNotSaved, "rt_debug_view", &ps_rtx_debug_view, 0, 12); // RTX: debug views (r4_rtx.h, 11: RTAO, 12: reflection-hit material)
 	CMD4(CCC_Integer, "rt_trees", &ps_rtx_trees, 0, 1); // RTX: trees in the traced scene
 	CMD4(CCC_Integer, "rt_dyn", &ps_rtx_dyn, 0, 1); // RTX: dynamic objects in the traced scene
 	CMD4(CCC_Float, "rt_dyn_radius", &ps_rtx_dyn_radius, 5.f, 300.f); // RTX: dynamic collection radius (m)
@@ -1698,6 +1720,8 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "rt_sharc_update_opaque", &ps_rtx_sharc_update_opaque, 0, 1); // RTX: cache update rays ignore alpha (leaves opaque)
 	CMD4(CCC_Integer, "rt_sharc_capacity", &ps_rtx_sharc_capacity_log2, 18, 22); // RTX: cache entries = 2^n (20: 40 MB, 22: 160 MB)
 	CMD4(CCC_Integer, "rt_gi_probes_per_frame_px", &ps_rtx_gi_probes_per_frame_px, 0, 1024); // RTX: DDGI probe updates under rt_gi_pixel 1 (reflection hits only)
+	CMD4(CCC_Float, "rt_gi_flora_shade", &ps_rtx_gi_flora_shade, 0.f, 4.f);
+	CMD4(CCC_Float, "rt_gi_contrast", &ps_rtx_gi_contrast, 0.5f, 2.f);
 	CMD4(CCC_Float, "rt_gi_flora", &ps_rtx_gi_flora, 0.f, 1.f); // RTX: probe GI share on grass/leaves
 	CMD4(CCC_Float, "rt_gi_hemi", &ps_rtx_gi_hemi, 0.f, 1.f); // RTX: baked sky visibility kept under rt_gi 1 (flora: always full)
 	CMD4(CCC_Integer, "rt_gi_lights", &ps_rtx_gi_lights, 0, 1); // RTX: lamps and fires in the GI and reflection hit shading
@@ -1727,6 +1751,31 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "rt_ao_rays", &ps_rtx_ao_rays, 1, 4); // RTX: cosine hemisphere rays per pixel
 	CMD4(CCC_Float, "rt_ao_radius", &ps_rtx_ao_radius, 0.2f, 5.0f); // RTX: AO ray length (m)
 	CMD4(CCC_Float, "rt_ao_intensity", &ps_rtx_ao_intensity, 0.0f, 3.0f); // RTX: AO contrast exponent
+	CMD4(CCC_Float, "rt_ao_gi", &ps_rtx_ao_gi, 0.0f, 1.0f); // RTX: RTAO share where per-pixel GI is valid
+	CMD4(CCC_Integer, "rt_foliage_trans", &ps_rtx_foliage_trans, 0, 1); // RTX: leaves and grass let part of the sun through
+	CMD4(CCC_Float, "rt_foliage_glow", &ps_rtx_foliage_glow, 0.0f, 4.0f); // RTX: sunlight seen through a leaf toward the camera
+	CMD4(CCC_Float, "rt_foliage_trans_tree", &ps_rtx_foliage_trans_tree, 0.0f, 0.95f); // RTX: tree shadows on non-foliage
+	CMD4(CCC_Float, "rt_foliage_trans_grass", &ps_rtx_foliage_trans_grass, 0.0f, 0.95f); // RTX: grass shadows on non-foliage
+	CMD4(CCC_Float, "rt_foliage_trans_self", &ps_rtx_foliage_trans_self, 0.0f, 0.95f); // RTX: light reaching foliage
+	CMD4(CCC_Integer, "rt_sun_vol", &ps_rtx_sun_vol, 0, 1); // RTX: sun shafts through the ray traced visibility grid
+	CMD4(CCC_IntegerNotSaved, "rt_fog_debug", &ps_rtx_fog_debug, 0, 20);
+	CMD4(CCC_IntegerNotSaved, "rt_fog_fixes", &ps_rtx_fog_fixes, 0, 255);
+	CMD4(CCC_Float, "rt_fog_phase_g", &ps_rtx_fog_phase_g, 0.f, 0.9f);
+	CMD4(CCC_Float, "rt_fog_torch", &ps_rtx_fog_torch, 0.f, 1.f);
+	CMD4(CCC_Integer, "rt_fog_denoiser", &ps_rtx_fog_denoiser, 0, 1); // RTX: NRD on the light grid
+	CMD4(CCC_Integer, "rt_fog_lights", &ps_rtx_fog_lights, 0, 1); // RTX
+	CMD4(CCC_Float, "rt_fog_lights_gain", &ps_rtx_fog_lights_gain, 0.f, 4.f);
+	CMD4(CCC_Integer, "rt_gi_shade", &ps_rtx_gi_shade, 0, 63);
+	CMD4(CCC_Float, "rt_fog_density", &ps_rtx_fog_density, 0.f, 4.f);
+	CMD4(CCC_Float, "rt_gi_sky", &ps_rtx_gi_sky, 0.f, 2.f);
+	CMD4(CCC_Float, "rt_gi_bounce", &ps_rtx_gi_bounce, 0.f, 8.f);
+	CMD4(CCC_Float, "rt_gi_bleed", &ps_rtx_gi_bleed, 0.f, 8.f);
+	CMD4(CCC_Float, "rt_gi_bleed_sky", &ps_rtx_gi_bleed_sky, 0.f, 8.f);
+	CMD4(CCC_Integer, "rt_fog", &ps_rtx_fog, 0, 1); // RTX: fog colour lit through the ray traced sun visibility
+	CMD4(CCC_Float, "rt_fog_sun", &ps_rtx_fog_sun, 0.0f, 4.0f); // RTX: strength of the sunlight in the fog
+	CMD4(CCC_Float, "rt_fog_tint", &ps_rtx_fog_tint, 0.0f, 1.0f); // RTX: weather fog colour's hue in the fog's light
+	CMD4(CCC_Float, "rt_fog_bright", &ps_rtx_fog_bright, 0.0f, 4.0f); // RTX: overall brightness of the fog's light
+	CMD4(CCC_Integer, "rt_fog_shafts", &ps_rtx_fog_shafts, 0, 1); // RTX: sun shafts integrated in the fog's march (0: Atmospherics marches the grid)
 	CMD1(CCC_RtxReloadShaders, "rt_reload_shaders"); // RTX: compile bin\rtx\*.hlsl again
 	CMD2(CCC_Dx12Threaded, "r__dx12_threaded", &ps_r__dx12_threaded);
 	CMD4(CCC_Integer, "r__dx12_gpu_pacing", &ps_r__dx12_gpu_pacing, 0, 1);

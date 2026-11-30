@@ -1,0 +1,369 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+	<string id="ui_mcm_menu_rtx">
+		<text>Ray tracing (RT)</text>
+	</string>
+	<string id="ui_mcm_rtx_about">
+		<text>Ray tracing settings. Applied at once and kept in user.ltx. Hover over a name to read what it does.</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_general">
+		<text>General</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_enable">
+		<text>Ray tracing</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_enable_desc">
+		<text>Turns ray tracing (DXR 1.1) on. Off: the usual GAMMA raster. Stays off on GPUs without DXR 1.1.\nDefault: on. Console command: rt_enable</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_shadows">
+		<text>Shadows</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun">
+		<text>RT sun shadows</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_desc">
+		<text>Sun shadows are traced instead of shadow maps: exact contacts and shadows from far objects.\nDefault: on. Console command: rt_sun</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_soft">
+		<text>Soft sun shadows</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_soft_desc">
+		<text>Penumbra from the sun disc: sharp at the contact, softer further from the caster.\nDefault: on. Console command: rt_sun_soft</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_angle">
+		<text>Sun angular size</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_angle_desc">
+		<text>Width of the sun shadow penumbra in degrees. The real sun is 0.53. Higher: softer shadows.\nDefault: 0.53. Console command: rt_sun_angle</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_lights">
+		<text>RT light shadows</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_lights_desc">
+		<text>Shadows of every shadow-casting lamp and torch are traced.\nDefault: on. Console command: rt_lights</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_lights_soft">
+		<text>Soft light shadows</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_lights_soft_desc">
+		<text>Penumbra from the lamp size for the most important lights.\nDefault: on. Console command: rt_lights_soft</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_light_radius">
+		<text>Lamp size</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_light_radius_desc">
+		<text>Radius of a lamp's glowing disc in metres; larger gives softer penumbrae. Spots x0.5, point lights x0.7 (up to 0.35 m).\nDefault: 0.5. Console command: rt_light_radius</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans">
+		<text>Foliage transmission</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_desc">
+		<text>Leaves and grass let part of the sun through, canopy shadows are not solid.\nDefault: on. Console command: rt_foliage_trans</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_tree">
+		<text>Canopy transmission</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_tree_desc">
+		<text>How much sun passes through tree crowns onto the ground and objects. 0: solid shadow.\nDefault: 0.3. Console command: rt_foliage_trans_tree</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_grass">
+		<text>Grass transmission</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_grass_desc">
+		<text>How much sun passes through grass onto the ground and objects.\nDefault: 0.1. Console command: rt_foliage_trans_grass</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_self">
+		<text>Light inside foliage</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_trans_self_desc">
+		<text>How much sun leaves and grass themselves get in the shadow of other leaves.\nDefault: 0.95. Console command: rt_foliage_trans_self</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_glow">
+		<text>Leaf glow</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_foliage_glow_desc">
+		<text>Sunlight seen through a leaf when looking toward the sun. 0: off.\nDefault: 0. Console command: rt_foliage_glow</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_gi">
+		<text>Indirect light</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi">
+		<text>RT indirect light (GI)</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_desc">
+		<text>Light bounced off surfaces and the sky is traced instead of the raster ambient. The most visible and most expensive effect.\nDefault: on. Console command: rt_gi</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel">
+		<text>Per-pixel GI</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_desc">
+		<text>Indirect light for every pixel (SHaRC cache). Off: coarse probes only, faster but blurrier.\nDefault: on. Console command: rt_gi_pixel</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_half">
+		<text>Half-resolution GI</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_half_desc">
+		<text>GI rays at half resolution. Much faster, little visible loss.\nDefault: on. Console command: rt_gi_pixel_half</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_rays">
+		<text>GI rays per pixel</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_rays_desc">
+		<text>More rays: less noise, more cost.\nDefault: 1. Console command: rt_gi_pixel_rays</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_grass">
+		<text>Grass in GI rays</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_pixel_grass_desc">
+		<text>GI rays hit grass, so dense grass gets darker inside. Expensive.\nDefault: off. Console command: rt_gi_pixel_grass</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_contrast">
+		<text>Indirect contrast</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_contrast_desc">
+		<text>How much darker shaded places are than open ones. 1: as traced, higher: deeper shade. Sun, sky and fog are not changed. Artistic.\nDefault: 1.3. Console command: rt_gi_contrast</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_flora_shade">
+		<text>Foliage shading</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_flora_shade_desc">
+		<text>Darkens indirect light in grass, bushes and crowns by the baked sky visibility. 0: off. Artistic.\nDefault: 0.5. Console command: rt_gi_flora_shade</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_intensity">
+		<text>GI intensity</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_intensity_desc">
+		<text>Overall multiplier of the indirect light.\nDefault: 1. Console command: rt_gi_intensity</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_sky">
+		<text>Sky light</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_sky_desc">
+		<text>Brightness of the sky in the indirect light. 1: as the weather sets it.\nDefault: 1. Console command: rt_gi_sky</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_bounce">
+		<text>Bounce strength</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_bounce_desc">
+		<text>Brightness of light bounced off surfaces. Higher: brighter shade next to lit walls. Artistic.\nDefault: 4. Console command: rt_gi_bounce</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_bleed">
+		<text>Colour bleeding</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_bleed_desc">
+		<text>Saturation of the colour surfaces pass to their neighbours. 1: as textured, higher: stronger tint from coloured objects.\nDefault: 2. Console command: rt_gi_bleed</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_bleed_sky">
+		<text>Far light saturation</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_bleed_sky_desc">
+		<text>The same saturation for the sky light and further bounces.\nDefault: 4. Console command: rt_gi_bleed_sky</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_flora">
+		<text>RT GI share on foliage</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_flora_desc">
+		<text>How much of the indirect light on grass and leaves comes from RT; the rest is the raster ambient.\nDefault: 0.5. Console command: rt_gi_flora</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_ambient">
+		<text>Flat ambient</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_ambient_desc">
+		<text>Share of the weather's flat ambient where the GI rays give no answer.\nDefault: 0.5. Console command: rt_gi_ambient</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_lights">
+		<text>Lamps in GI</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_lights_desc">
+		<text>Lamps and fires give bounced light and show in reflections.\nDefault: on. Console command: rt_gi_lights</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_lights_player">
+		<text>Player torch in GI</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_gi_lights_player_desc">
+		<text>The player's torch gives light bounced off walls.\nDefault: on. Console command: rt_gi_lights_player</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_ao">
+		<text>Occlusion</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao">
+		<text>RT ambient occlusion</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_desc">
+		<text>Corner and contact occlusion traced instead of screen-space AO.\nDefault: on. Console command: rt_ao</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_half">
+		<text>Half-resolution AO</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_half_desc">
+		<text>Faster, softer occlusion edges.\nDefault: off. Console command: rt_ao_half</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_rays">
+		<text>AO rays per pixel</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_rays_desc">
+		<text>More rays: less noise, more cost.\nDefault: 2. Console command: rt_ao_rays</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_radius">
+		<text>AO radius</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_radius_desc">
+		<text>Length of the AO rays in metres: how far objects occlude each other.\nDefault: 1.25. Console command: rt_ao_radius</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_intensity">
+		<text>AO intensity</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_intensity_desc">
+		<text>How dark the occlusion gets.\nDefault: 2. Console command: rt_ao_intensity</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_gi">
+		<text>AO over GI</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_ao_gi_desc">
+		<text>Share of AO where per-pixel GI works; GI already shades corners. 1: corners are darkened twice.\nDefault: 0.25. Console command: rt_ao_gi</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_refl">
+		<text>Reflections</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl">
+		<text>RT reflections</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_desc">
+		<text>Glossy reflections traced instead of screen-space ones and cubemaps.\nDefault: on. Console command: rt_refl</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_half">
+		<text>Half-resolution reflections</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_half_desc">
+		<text>Faster, softer reflections.\nDefault: off. Console command: rt_refl_half</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_max_roughness">
+		<text>Roughness cutoff</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_max_roughness_desc">
+		<text>Surfaces rougher than this reflect the cubemap. Higher: more traced reflections, more cost.\nDefault: 0.75. Console command: rt_refl_max_roughness</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_intensity">
+		<text>World reflection strength</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_intensity_desc">
+		<text>Multiplier of reflections on world surfaces.\nDefault: 1. Console command: rt_refl_intensity</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_smooth">
+		<text>World smoothness</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_smooth_desc">
+		<text>Roughness shift of surfaces: -1 matte, 0 as GAMMA, 1 mirror.\nDefault: 0. Console command: rt_refl_smooth</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_metal">
+		<text>World reflectivity</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_metal_desc">
+		<text>Reflectivity of surfaces: -1 none, 0 as GAMMA, 1 mirror.\nDefault: 0. Console command: rt_refl_metal</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_weapon">
+		<text>Weapon reflection strength</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_weapon_desc">
+		<text>Multiplier of reflections on the weapon in hands.\nDefault: 1. Console command: rt_refl_weapon</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water">
+		<text>RT water reflections</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_desc">
+		<text>Water reflections traced instead of the SSS screen-space ones.\nDefault: on. Console command: rt_refl_water</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_half">
+		<text>Half-resolution water</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_half_desc">
+		<text>Water reflection rays at half resolution. Faster.\nDefault: off. Console command: rt_refl_water_half</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_intensity">
+		<text>Water reflection strength</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_intensity_desc">
+		<text>Multiplier of water reflections. 1: Fresnel as in SSS.\nDefault: 1. Console command: rt_refl_water_intensity</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_distort">
+		<text>Wave distortion</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_distort_desc">
+		<text>How much waves shift the reflection. 1: as SSS, 0: flat mirror.\nDefault: 1. Console command: rt_refl_water_distort</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_soft">
+		<text>Water reflection softness</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_refl_water_soft_desc">
+		<text>0: sharp traced reflection, 1: blur and colour as in SSS.\nDefault: 0.5. Console command: rt_refl_water_soft</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_fog">
+		<text>Fog</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog">
+		<text>RT fog</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_desc">
+		<text>Fog lit by the sun, sky and lamps with traced shadows: visible shafts and tree shadows in the fog.\nDefault: on. Console command: rt_fog</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_density">
+		<text>Fog density</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_density_desc">
+		<text>Multiplier of the fog density. 1: the weather's visibility.\nDefault: 0.1. Console command: rt_fog_density</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_bright">
+		<text>Fog brightness</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_bright_desc">
+		<text>Overall brightness of the light in the fog. Lower: less haze up close.\nDefault: 0.2. Console command: rt_fog_bright</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_sun">
+		<text>Sun in fog</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_sun_desc">
+		<text>Strength of the sunlight scattered in the fog (sun shafts).\nDefault: 0.3. Console command: rt_fog_sun</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_tint">
+		<text>Weather fog tint</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_tint_desc">
+		<text>How much the fog's light takes the weather's fog colour.\nDefault: 0.5. Console command: rt_fog_tint</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_phase_g">
+		<text>Forward scattering</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_phase_g_desc">
+		<text>How much brighter the fog is when looking toward the sun or a lamp. 0: the same in all directions.\nDefault: 0.5. Console command: rt_fog_phase_g</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_shafts">
+		<text>Shafts in the fog</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_shafts_desc">
+		<text>Sun shafts are integrated in the fog march. Off: Atmospherics draws them from the RT visibility grid.\nDefault: on. Console command: rt_fog_shafts</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_vol">
+		<text>RT sun visibility grid</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_sun_vol_desc">
+		<text>Volumetric sun shafts from a traced visibility grid.\nDefault: on. Console command: rt_sun_vol</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_lights">
+		<text>Lamps in fog</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_lights_desc">
+		<text>Lamps and fires light the fog around them.\nDefault: on. Console command: rt_fog_lights</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_lights_gain">
+		<text>Lamp glow in fog</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_lights_gain_desc">
+		<text>Multiplier of the fog glow from lamps.\nDefault: 0.32. Console command: rt_fog_lights_gain</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_torch">
+		<text>Torch in fog</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_fog_torch_desc">
+		<text>Strength of the fog glow in the torch beam.\nDefault: 0.25. Console command: rt_fog_torch</text>
+	</string>
+</string_table>

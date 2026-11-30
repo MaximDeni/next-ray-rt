@@ -23,6 +23,8 @@ static const uint kGeomDyn = 1u << 5;
 static const uint kGeomUvShort = 1u << 6;
 static const uint kGeomUvF16 = 1u << 7;
 static const uint kGeomTerrain = 1u << 8; // pad / mat_id / alpha_ref bits: heap indices of the mask and the 4 detail textures
+static const uint kGeomHasBump = 1u << 9; // RTX: pad = heap index of s_bump (gloss in .r); never with kGeomTerrain
+static const uint kGeomHasXmtl = 1u << 10; // RTX: mat_id = asuint(xmaterial) of the base texture (raster L_material.w)
 
 // DDGI probe volume layout (2 cascades, packed in 64x68 atlas tiles)
 static const int3 kGI0Dims = int3(16, 9, 16);
@@ -61,8 +63,8 @@ struct GeomInfo
 	uint pos_offset;    // POSITION byte offset within vertex in pos_vb
 	float alpha_ref;
 	float uv_scale;     // 1/1024 for static/dyn, 1/2048 for trees, 1/16384 for grass
-	uint mat_id;        // reserved for PBR / normal maps
-	uint pad;
+	uint mat_id;        // asuint(xmaterial) with kGeomHasXmtl; terrain: detail texture indices
+	uint pad;           // s_bump heap index with kGeomHasBump; terrain: mask/detail texture indices
 };
 
 struct GIProbeTask
@@ -80,6 +82,9 @@ struct HitSurface
 	float2 uv;
 	uint flags;
 	bool valid;
+	float3 albedo_srgb; // RTX: as sampled (the raster material curves gate metalness by its sRGB luminance)
+	float gloss;        // RTX: s_bump.r, or a conservative value without bump (see rt_hit_material)
+	float xmtl;         // RTX: xmaterial of the base texture (raster L_material.w), -1 if unknown
 };
 
 StructuredBuffer<GeomInfo> g_geoms : register(t2);
@@ -119,7 +124,9 @@ cbuffer EnvCB : register(b1)
 	float g_wetness;
 	float g_rain_density;
 	uint g_ao_srv;
-	uint3 g_env_pad0;
+	float g_sun_spec; // RTX: u_diffuse2s(sun colour) = Ldynamic_color.w of combine_1 (Atmospherics roughpow)
+	uint g_foliage_trans; // RTX: UNORM10 tree | grass<<10 | self<<20, enable at bit 30
+	uint g_env_pad0;
 	float3 g_gi_cam; // RTX: camera position for camera-centred cascade blending (Majercik et al. 2021, 7.4)
 	uint g_gi_lights_srv; // RTX: local lights near the camera for GI/reflection hit shading (GILight)
 	uint g_gi_lights_base;
@@ -136,6 +143,10 @@ struct GILight
 	float cos_half;  // < -1: point light (whole sphere)
 	float3 color;    // Ldynamic_color (sRGB-encoded, may exceed 1)
 	float cos_full;  // spot: cone edge of the smooth fade
+	float haze; // RTX: volumetric scattering strength; independent of extinction
+	float haze_range;
+	uint player;
+	uint gi_enabled;
 };
 
 float rt_srgb_to_linear_ch(float c)
@@ -387,7 +398,10 @@ bool rt_hit_geom_normal(uint instance_id, uint geom_index, uint prim, float3x4 o
 }
 
 // Sample material albedo, world geometric normal and UV at committed triangle hit
-bool rt_hit_surface(uint instance_id, uint geom_index, uint prim, float2 bary, float3x4 obj_to_world, float3 ray_dir, out HitSurface surf)
+// RTX: cone_width > 0 (world width of the ray footprint at the hit, ray cones) picks the mip of the base and bump
+// textures from the triangle's texel density (Akenine-Moller et al. 2019, simplified); 0 keeps mip 0 (GI, probes)
+bool rt_hit_surface(uint instance_id, uint geom_index, uint prim, float2 bary, float3x4 obj_to_world, float3 ray_dir, out HitSurface surf,
+                    float cone_width = 0.0f)
 {
 	surf = (HitSurface)0;
 	GeomInfo gi;
@@ -415,7 +429,24 @@ bool rt_hit_surface(uint instance_id, uint geom_index, uint prim, float2 bary, f
 	const float2 uv2 = rt_load_uv(vb, gi.vb_offset + i.z * gi.stride + gi.uv_offset, gi.flags, gi.uv_scale);
 	surf.uv = uv0 * (1.0f - bary.x - bary.y) + uv1 * bary.x + uv2 * bary.y;
 
-	float3 albedo_srgb = tex.SampleLevel(g_smp_linear, surf.uv, 0).rgb;
+	float lod = 0.0f;
+	if (cone_width > 0.0f)
+	{
+		ByteAddressBuffer pvb = ResourceDescriptorHeap[gi.pos_vb];
+		const float3 w0 = mul(obj_to_world, float4(asfloat(pvb.Load3(gi.pos_vb_offset + i.x * gi.pos_stride + gi.pos_offset)), 1.0f));
+		const float3 w1 = mul(obj_to_world, float4(asfloat(pvb.Load3(gi.pos_vb_offset + i.y * gi.pos_stride + gi.pos_offset)), 1.0f));
+		const float3 w2 = mul(obj_to_world, float4(asfloat(pvb.Load3(gi.pos_vb_offset + i.z * gi.pos_stride + gi.pos_offset)), 1.0f));
+		const float world_a = length(cross(w1 - w0, w2 - w0));
+		const float2 e1 = uv1 - uv0, e2 = uv2 - uv0;
+		const float uv_a = abs(e1.x * e2.y - e1.y * e2.x);
+		uint tw, th, mips;
+		tex.GetDimensions(0, tw, th, mips);
+		const float cos_t = max(abs(dot(ray_dir, ng)), 0.25f);
+		const float texels = cone_width * sqrt(uv_a / max(world_a, 1e-12f)) * sqrt(float(tw) * float(th)) / cos_t;
+		lod = clamp(log2(max(texels, 1e-6f)), 0.0f, float(max(mips, 1u) - 1u));
+	}
+
+	float3 albedo_srgb = tex.SampleLevel(g_smp_linear, surf.uv, lod).rgb;
 	if ((gi.flags & kGeomTerrain) != 0u)
 	{
 		// deffer_terrain_*: colour = (sum of mask-weighted detail colours) * colour map * 2; the detail textures are tiled finely,
@@ -433,6 +464,20 @@ bool rt_hit_surface(uint instance_id, uint geom_index, uint prim, float2 bary, f
 		albedo_srgb = saturate(det * albedo_srgb * 2.0f);
 	}
 	surf.albedo = rt_srgb_to_linear(albedo_srgb);
+	surf.albedo_srgb = albedo_srgb;
+	surf.xmtl = ((gi.flags & kGeomHasXmtl) != 0u) ? asfloat(gi.mat_id) : -1.0f;
+	surf.gloss = -1.0f;
+	if ((gi.flags & kGeomHasBump) != 0u)
+	{
+		Texture2D<float4> bump = ResourceDescriptorHeap[gi.pad];
+		uint bw, bh, bmips;
+		bump.GetDimensions(0, bw, bh, bmips);
+		uint tw, th, tmips;
+		tex.GetDimensions(0, tw, th, tmips);
+		// same footprint in texels of the bump texture (it may differ in size from the base)
+		const float blod = (cone_width > 0.0f) ? clamp(lod + 0.5f * log2(float(bw) * float(bh) / max(float(tw) * float(th), 1.0f)), 0.0f, float(max(bmips, 1u) - 1u)) : 0.0f;
+		surf.gloss = saturate(bump.SampleLevel(g_smp_linear, surf.uv, blod).r);
+	}
 	surf.valid = true;
 	return true;
 }
@@ -460,6 +505,35 @@ float3 rt_sky_radiance(float3 dir)
 		s1 = s0;
 	}
 	return rt_srgb_to_linear(lerp(s0, s1, g_env_weight) * g_sky_tint);
+}
+
+// RTX: the visible sky (the sky texture sky2.ps draws) in a direction, blurred to a mip, as Atmospherics samples
+// it for its fog (combine_1.ps get_fog_color: cube-normalized, y remapped to the skybox geometry). gain: sky_color scale
+// (1 = as drawn, with sky2's 1.525). The GI rays read this, not the ambient cubemap: RTXPT step 2 samples the
+// environment map itself on a miss; GAMMA's ambient cubemap was made bright to stand in for the bounce the raster lacks.
+float3 rt_sky_visible(float3 dir, float mip, float gain)
+{
+	if (g_is_underground != 0u)
+		return g_amb_color_lin * 0.25f;
+	float s, c;
+	sincos(-g_sky_rotation, s, c);
+	float3 t = float3(dir.x * c + dir.z * s, max(dir.y, 0.0f), -dir.x * s + dir.z * c);
+	const float3 a = abs(t);
+	t /= max(max(a.x, max(a.y, a.z)), 1e-4f);
+	t.y = t.y * 2.0f - 1.0f;
+	float3 s0 = 0.0f, s1 = 0.0f;
+	if (g_sky0_srv != 0xFFFFFFFFu)
+	{
+		TextureCube<float4> sky0 = ResourceDescriptorHeap[g_sky0_srv];
+		s0 = sky0.SampleLevel(g_smp_linear, t, mip).rgb;
+	}
+	s1 = s0;
+	if (g_sky1_srv != 0xFFFFFFFFu)
+	{
+		TextureCube<float4> sky1 = ResourceDescriptorHeap[g_sky1_srv];
+		s1 = sky1.SampleLevel(g_smp_linear, t, mip).rgb;
+	}
+	return rt_srgb_to_linear(lerp(s0, s1, g_env_weight) * g_sky_tint * gain);
 }
 
 // Sky illumination along a probe ray miss (uses prefiltered env cubemaps + hemi scale matching hmodel.h)
@@ -659,8 +733,58 @@ float3 rt_gi_irradiance(float3 world_pos, float3 normal, float3 view_dir)
 	return (irr0 * c0 + irr1 * ((1.0f - c0) * c1)) / cov * g_gi_intensity;
 }
 
+// RTX: does an alpha-tested candidate stop a sun ray? Opaque texels of fences and such always do; a leaf or grass
+// blade lets the sun through with probability rt_foliage_trans (stochastic per ray and leaf: the temporal filters of
+// the shadow mask, the grid and the GI average it to a partial transmittance that drops with every leaf on the way)
+uint rt_pcg(uint v)
+{
+	const uint state = v * 747796405u + 2891336453u;
+	const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+	return (word >> 22u) ^ word;
+}
+
+// At most kFoliagePasses leaves per ray let it through; the next one stops it. That bounds the any-hit work of a ray
+// through a crown (unbounded, a high rt_foliage_trans_k cost ~7 ms and made the frame time jump) and keeps dense
+// crown cores dark, while the thin edges and single layers pass light.
+static const uint kFoliagePasses = 2u;
+// RTX: a weak medium exists independently of which lights are switched on.
+static const float kFogClearAirSigma = 0.0003f;
+
+bool rt_is_foliage(uint flags)
+{
+	return (flags & kGeomGrass) != 0u || (flags & (kGeomTree | kGeomAlphaTest)) == (kGeomTree | kGeomAlphaTest);
+}
+
+// RTX: a foliage receiver uses self; other receivers use the caster's tree/grass share.
+float rt_foliage_share(bool receiver_foliage, bool grass = false)
+{
+	const uint shift = receiver_foliage ? 20u : (grass ? 10u : 0u);
+	return float((g_foliage_trans >> shift) & 1023u) * (1.f / 1023.f);
+}
+
+bool rt_shadow_blocks(uint instance_id, uint geom_index, uint prim, float2 bary, uint seed, inout uint passes, bool receiver_foliage = false)
+{
+	if (!rt_alpha_pass(instance_id, geom_index, prim, bary))
+		return false;
+	if (g_foliage_trans == 0u)
+		return true;
+	GeomInfo gi;
+	if (!rt_lookup_geom(instance_id, geom_index, gi))
+		return true;
+	const bool leaf = rt_is_foliage(gi.flags);
+	if (!leaf)
+		return true;
+	if (passes >= kFoliagePasses)
+		return true;
+	const float r = float(rt_pcg(seed ^ rt_pcg(prim * 2654435761u + geom_index * 97u + instance_id)) & 0xFFFFFFu) * (1.0f / 16777216.0f);
+	if (r >= rt_foliage_share(receiver_foliage, (gi.flags & kGeomGrass) != 0u))
+		return true;
+	++passes;
+	return false;
+}
+
 // Hard shadow visibility ray toward the sun from world_pos along surf normal
-float rt_trace_sun_visibility(RaytracingAccelerationStructure scene, uint mask, float3 world_pos, float3 normal)
+float rt_trace_sun_visibility(RaytracingAccelerationStructure scene, uint mask, float3 world_pos, float3 normal, bool receiver_foliage = false)
 {
 	RayDesc ray;
 	ray.Origin = world_pos + normal * max(g_sun_shadow_bias, 0.02f);
@@ -670,8 +794,10 @@ float rt_trace_sun_visibility(RaytracingAccelerationStructure scene, uint mask, 
 
 	RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> sq;
 	sq.TraceRayInline(scene, RAY_FLAG_NONE, mask, ray);
+	const uint seed = asuint(world_pos.x) ^ rt_pcg(asuint(world_pos.y) ^ rt_pcg(asuint(world_pos.z) + g_env_frame));
+	uint passes = 0u;
 	while (sq.Proceed())
-		if (rt_alpha_pass(sq.CandidateInstanceID(), sq.CandidateGeometryIndex(), sq.CandidatePrimitiveIndex(), sq.CandidateTriangleBarycentrics()))
+		if (rt_shadow_blocks(sq.CandidateInstanceID(), sq.CandidateGeometryIndex(), sq.CandidatePrimitiveIndex(), sq.CandidateTriangleBarycentrics(), seed, passes, receiver_foliage))
 			sq.CommitNonOpaqueTriangleHit();
 	return sq.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0f : 1.0f;
 }
@@ -682,7 +808,7 @@ float3 rt_shade_hit(HitSurface surf, float3 world_pos, float3 indirect, Raytraci
 	const float ndotl = saturate(dot(surf.normal, g_to_sun));
 	float vis = 0.0f;
 	if (ndotl > 0.0f)
-		vis = rt_trace_sun_visibility(scene, mask, world_pos, surf.normal);
+		vis = rt_trace_sun_visibility(scene, mask, world_pos, surf.normal, rt_is_foliage(surf.flags));
 	float3 direct = g_sun_color_lin * (ndotl * vis);
 	// RTX: leaves and grass blades are thin: sun on the far side shines through them (the raster ambient hid this
 	// by lighting foliage from baked hemi values, so crowns and undergrowth came out too dark in the GI)
@@ -690,7 +816,7 @@ float3 rt_shade_hit(HitSurface surf, float3 world_pos, float3 indirect, Raytraci
 	{
 		const float ndotl_back = saturate(dot(-surf.normal, g_to_sun));
 		if (ndotl_back > 0.0f)
-			direct += g_sun_color_lin * (ndotl_back * kFoliageTransmission * rt_trace_sun_visibility(scene, mask, world_pos, -surf.normal));
+			direct += g_sun_color_lin * (ndotl_back * (g_foliage_trans != 0u ? rt_foliage_share(true) : kFoliageTransmission) * rt_trace_sun_visibility(scene, mask, world_pos, -surf.normal, rt_is_foliage(surf.flags)));
 	}
 	const float3 sky = rt_sky_irradiance(surf.normal, include_sky);
 	return surf.albedo * (direct + sky + indirect);
@@ -717,7 +843,7 @@ float3 rt_local_light_irr(GILight L, float3 world_pos, float3 normal, out float3
 // unshadowed contribution and traced with a shadow ray (weighted by 1/pdf), so the cost does not grow with their count.
 float3 rt_local_lights(HitSurface surf, float3 world_pos, RaytracingAccelerationStructure scene, uint mask, float rnd)
 {
-	if (g_gi_lights_count == 0u || g_gi_lights_srv == 0xFFFFFFFFu)
+	if (g_gi_lights_scale == 0.f || g_gi_lights_count == 0u || g_gi_lights_srv == 0xFFFFFFFFu)
 		return 0.0f;
 	StructuredBuffer<GILight> lights = ResourceDescriptorHeap[g_gi_lights_srv];
 	float total = 0.0f;
@@ -725,6 +851,7 @@ float3 rt_local_lights(HitSurface surf, float3 world_pos, RaytracingAcceleration
 	for (uint i = 0u; i < n; ++i)
 	{
 		float3 tl; float dl;
+		if (lights[g_gi_lights_base + i].gi_enabled == 0u) continue;
 		total += dot(rt_local_light_irr(lights[g_gi_lights_base + i], world_pos, surf.normal, tl, dl), float3(0.3f, 0.6f, 0.1f));
 	}
 	if (total <= 1e-5f)
@@ -733,6 +860,7 @@ float3 rt_local_lights(HitSurface surf, float3 world_pos, RaytracingAcceleration
 	for (uint j = 0u; j < n; ++j)
 	{
 		const GILight L = lights[g_gi_lights_base + j];
+		if (L.gi_enabled == 0u) continue;
 		float3 tl; float dl;
 		const float3 irr = rt_local_light_irr(L, world_pos, surf.normal, tl, dl);
 		const float w = dot(irr, float3(0.3f, 0.6f, 0.1f));
@@ -773,21 +901,6 @@ float3 rt_eval_refl_local_lights(HitSurface surf, float3 world_pos, RaytracingAc
 	return rt_local_lights(surf, world_pos, scene, mask, rt_hash_float(world_pos, g_env_frame));
 }
 
-// Reflection hit shading with a single switchable indirect light source:
-// uses DDGI probe volume (rt_gi_irradiance) when rt_gi_probes 1 (g_gi_enabled != 0),
-// otherwise falls back to sky hemisphere irradiance (rt_sky_irradiance) + weather ambient
-// (scaled by 1.8x to match the raster hmodel + SSFX IL brightness measured against the raster).
-float3 rt_shade_reflection_hit(HitSurface surf, float3 world_pos, float3 ray_dir, RaytracingAccelerationStructure scene, uint mask)
-{
-	const bool use_probes = (g_gi_enabled != 0u);
-	const float3 indirect = use_probes ? rt_gi_irradiance(world_pos, surf.normal, -ray_dir) : float3(0.0f, 0.0f, 0.0f);
-	float3 hdr = rt_shade_hit(surf, world_pos, indirect, scene, mask, use_probes ? false : false);
-	if (!use_probes)
-		hdr += surf.albedo * (rt_sky_irradiance(surf.normal, true) * 1.8f);
-	hdr += surf.albedo * rt_eval_refl_local_lights(surf, world_pos, scene, mask);
-	return hdr;
-}
-
 // Decode packed G-buffer material ID from s_position.w (matches GAMMA gbuffer_stage.h)
 float rt_unpack_mtl(float mtl_hemi)
 {
@@ -805,6 +918,28 @@ float rt_gloss_curve_split(float gloss, float g, float p)
 	const float base = lo ? max(u_lo, 1e-6f) : max(1.0f - u_hi, 1e-6f);
 	const float t = pow(base, g);
 	return lo ? (p * t) : (p + (1.0f - p) * (1.0f - t));
+}
+
+// RTX: Atmospherics calc_char_params (pbr_brdf_character.h) without the metalsgloss / luminance gates: roughness
+// from the region tables blended by material ID, the region's dielectric F0 and the metalness ramp of Phong..Metal
+void rt_char_params(float g_pbr, float mtl, float rough_pow, out float rough, out float f0_base, out float metal_ramp)
+{
+	const float t = (mtl - 0.086022f) / 1.032258f * 4.0f;
+	const int seg = clamp(int(t), 0, 3);
+	const float fr = t - float(seg);
+	const float blend = saturate(abs(fr - 0.5f) * 2.0f);
+	const int rA = seg;
+	const int rB = (fr < 0.5f) ? max(0, seg - 1) : min(3, seg + 1);
+	const float lo_tbl[4] = { 0.90f, 0.65f, 0.60f, 0.85f };
+	const float hi_tbl[4] = { 0.40f, 0.17f, 0.20f, 0.05f };
+	const float fl_tbl[4] = { 0.55f, 0.22f, 0.25f, 0.18f };
+	const float f0_tbl[4] = { 0.020f, 0.045f, 0.040f, 0.040f };
+	const float mm_tbl[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+	const float rough_raw = lerp(lerp(lo_tbl[rA], lo_tbl[rB], blend), lerp(hi_tbl[rA], hi_tbl[rB], blend), g_pbr);
+	const float rough_fl = lerp(fl_tbl[rA], fl_tbl[rB], blend);
+	rough = clamp(pow(clamp(rough_raw, 0.004f, 1.0f), rough_pow), max(rough_fl, 0.004f), 1.0f);
+	f0_base = lerp(f0_tbl[rA], f0_tbl[rB], blend);
+	metal_ramp = lerp(mm_tbl[rA], mm_tbl[rB], blend) * saturate(t - 2.0f);
 }
 
 struct RTReflSurf
@@ -857,24 +992,157 @@ RTReflSurf rt_eval_refl_surf(float gloss, float gb_w, bool mv_is_hud, float worl
 	{
 		const float g_pbr = rt_gloss_curve_split(gloss, 2.2f, 0.40f);
 		const float rough_pow = 0.5f / max(0.05f, 1.0f - wet);
-		const float t = (mtl - 0.086022f) / 1.032258f * 4.0f;
-		const int seg = clamp(int(t), 0, 3);
-		const float fr = t - float(seg);
-		const float blend = saturate(abs(fr - 0.5f) * 2.0f);
-		const int rA = seg;
-		const int rB = (fr < 0.5f) ? max(0, seg - 1) : min(3, seg + 1);
-		const float lo_tbl[4] = { 0.90f, 0.65f, 0.60f, 0.85f };
-		const float hi_tbl[4] = { 0.40f, 0.17f, 0.20f, 0.05f };
-		const float fl_tbl[4] = { 0.55f, 0.22f, 0.25f, 0.18f };
-		const float rough_raw = lerp(lerp(lo_tbl[rA], lo_tbl[rB], blend), lerp(hi_tbl[rA], hi_tbl[rB], blend), g_pbr);
-		const float rough_fl = lerp(fl_tbl[rA], fl_tbl[rB], blend);
-		rough = clamp(pow(clamp(rough_raw, 0.004f, 1.0f), rough_pow), max(rough_fl, 0.004f), 1.0f);
+		float f0_unused, metal_unused;
+		rt_char_params(g_pbr, mtl, rough_pow, rough, f0_unused, metal_unused);
 	}
 
 	const float k = s.is_hud ? wpn_smooth : world_smooth;
 	rough = (k >= 0.0f) ? lerp(rough, 0.0f, k) : lerp(rough, 1.0f, -k);
 	s.rough = clamp(rough, 0.004f, 1.0f);
 	return s;
+}
+
+// RTX: material at a secondary (reflection) hit, from the legacy inputs as the raster Atmospherics 2.69 reads them
+// (docs/research/material_inputs.md, section 2): gloss from s_bump.r, xmaterial of the base texture, flora/terrain curves
+struct RTMaterial
+{
+	float rough; // perceptual roughness
+	float3 f0;
+	float metal;
+	uint kind;   // 0 world (char curves), 1 flora, 2 terrain, 3 world without bump (fallback gloss)
+};
+
+// Atmospherics apply_metal_f0: tame the chroma of the metal F0, lift its luminance (METAL_F0_* in pbr_settings.h)
+float3 rt_apply_metal_f0(float3 f0_metal)
+{
+	const float3 luma_w = float3(0.2126f, 0.7152f, 0.0722f);
+	const float lum = max(dot(f0_metal, luma_w), 1e-4f);
+	const float3 dev = clamp((f0_metal - lum) / lum, -0.85f, 0.85f);
+	float3 tamed = lum * (1.0f + dev);
+	const float lum2 = max(dot(tamed, luma_w), 1e-4f);
+	tamed *= min(lum2 * 2.72f, 0.95f) / lum2;
+	tamed /= max(max(tamed.r, max(tamed.g, tamed.b)), 1.0f);
+	return max(tamed, 0.0f);
+}
+
+RTMaterial rt_hit_material(HitSurface surf)
+{
+	RTMaterial m;
+	m.metal = 0.0f;
+	const float wet = saturate(g_wetness);
+	const float rough_pow = 0.5f / max(0.001f, 1.0f - g_sun_spec); // Atmospherics: Ldynamic_color.w of combine_1
+	const bool flora = (surf.flags & kGeomGrass) != 0u || ((surf.flags & kGeomTree) != 0u && (surf.flags & kGeomAlphaTest) != 0u);
+	if (flora)
+	{
+		// pbr_brdf_flora.h; the leaf/blade gloss comes from ssfx_florafixes (not known here): a mid value
+		const float g = rt_gloss_curve_split(surf.gloss >= 0.0f ? surf.gloss : 0.3f, 2.2f, 0.40f);
+		m.rough = clamp(pow(max(0.001f, lerp(0.75f, 0.36f, g)), rough_pow), 0.35f, 1.0f);
+		m.f0 = lerp(0.035f, 0.0275f, wet);
+		m.kind = 1u;
+		return m;
+	}
+	if ((surf.flags & kGeomTerrain) != 0u)
+	{
+		// pbr_brdf_terrain.h; the detail bumps (gloss) are not read yet: a matte ground
+		const float g = rt_gloss_curve_split(0.25f, 2.2f, 0.40f);
+		m.rough = clamp(pow(max(0.001f, lerp(0.825f, 0.325f, g)), rough_pow), 0.30f, 1.0f);
+		m.f0 = lerp(0.035f, 0.025f, wet);
+		m.kind = 2u;
+		return m;
+	}
+	// No bump: a low gloss, never plastic-shiny flat walls. No .thm: the engine's m_material 1 -> xmaterial 0.375
+	const float gloss = surf.gloss >= 0.0f ? surf.gloss : 0.15f;
+	m.kind = surf.gloss >= 0.0f ? 0u : 3u;
+	const float xm = surf.xmtl >= 0.0f ? surf.xmtl : 0.375f;
+	// the G-buffer keeps xmaterial in 5 bits (slot / 31 * 1.333); quantise the same way so the regions match the raster
+	const float slot_raw = round(saturate(xm / 1.333333f) * 31.0f);
+	const float mtl = slot_raw * (1.0f / 31.0f) * 1.333333f;
+	const float g_pbr = rt_gloss_curve_split(gloss, 2.2f, 0.40f);
+	float f0_base;
+	rt_char_params(g_pbr, mtl, rough_pow, m.rough, f0_base, m.metal);
+	// metalsgloss from the metal slots (METAL_REGION_SLOT 14) and the luminance gate: dark soot does not shine as metal
+	const float t = (mtl - 0.086022f) / 1.032258f * 4.0f;
+	const float gate = (slot_raw >= 13.5f) ? 1.0f : 0.0f;
+	const float mg = saturate((pow(max(1e-6f, g_pbr), 0.3f) * (1.2f + (t - 2.0f) * 0.0645f) * 0.4f - 0.4f) / 0.2f) * gate;
+	m.metal = max(m.metal, mg);
+	const float lum = dot(surf.albedo_srgb, float3(0.3f, 0.38f, 0.22f)); // X-Ray LUMINANCE_VECTOR
+	m.metal *= lerp(1.0f, saturate((lum - 0.125f) / 0.2f), gate);
+	const float3 f0_d = f0_base * lerp(0.95f, 1.1f, sqrt(gloss));
+	m.f0 = saturate(lerp(f0_d, rt_apply_metal_f0(surf.albedo), m.metal));
+	return m;
+}
+
+// Karis 2014 analytic split-sum (env BRDF scale/bias): the share of uniform incoming light reflected specularly
+float3 rt_env_brdf(float3 f0, float rough, float nv)
+{
+	const float4 c0 = float4(-1.0f, -0.0275f, -0.572f, 0.022f);
+	const float4 c1 = float4(1.0f, 0.0425f, 1.04f, -0.04f);
+	const float4 r = rough * c0 + c1;
+	const float a004 = min(r.x * r.x, exp2(-9.28f * nv)) * r.x + r.y;
+	const float2 ab = float2(-1.04f, 1.04f) * a004 + r.zw;
+	return f0 * ab.x + ab.y;
+}
+
+// GGX sun highlight times N.L, in the raster's units (Lit_BRDF adds the specular term to diffuse * PI unscaled)
+float3 rt_ggx_spec(float3 N, float3 V, float3 L, float rough, float3 f0)
+{
+	const float nl = saturate(dot(N, L));
+	if (nl <= 0.0f)
+		return 0.0f;
+	const float3 H = normalize(V + L);
+	const float nv = max(dot(N, V), 1e-4f);
+	const float nh = saturate(dot(N, H));
+	const float vh = saturate(dot(V, H));
+	const float a = max(rough * rough, 0.002f);
+	const float a2 = a * a;
+	const float d = nh * nh * (a2 - 1.0f) + 1.0f;
+	const float D = a2 / (3.14159265f * d * d);
+	const float vis = 0.5f / (nl * sqrt(nv * nv * (1.0f - a2) + a2) + nv * sqrt(nl * nl * (1.0f - a2) + a2) + 1e-5f);
+	const float3 F = f0 + (1.0f - f0) * pow(1.0f - vh, 5.0f);
+	// one reflection ray per pixel: an unbounded peak of a near-mirror highlight would be a firefly the filters smear
+	return min(D * vis, 4.0f) * F * nl;
+}
+
+// Reflection hit shading: the single switchable indirect light (DDGI probes with rt_gi_probes 1, otherwise the
+// sky hemisphere + weather ambient, x1.8 to match the raster hmodel + SSFX IL brightness) and the local lights
+// light the diffuse; the sun adds a GGX highlight, and the same indirect light is reflected by the split-sum env BRDF, so
+// metals stay dark-diffuse with a tinted reflection as in the raster, without a sky lookup that would leak into rooms.
+float3 rt_shade_reflection_hit(HitSurface surf, float3 world_pos, float3 ray_dir, RaytracingAccelerationStructure scene, uint mask)
+{
+	const bool use_probes = (g_gi_enabled != 0u);
+	const float3 N = surf.normal;
+	const float3 V = -ray_dir;
+	const RTMaterial m = rt_hit_material(surf);
+
+	const float ndotl = saturate(dot(N, g_to_sun));
+	const float vis = (ndotl > 0.0f) ? rt_trace_sun_visibility(scene, mask, world_pos, N, rt_is_foliage(surf.flags)) : 0.0f;
+	const float3 sun = g_sun_color_lin * vis;
+	float3 direct = sun * ndotl;
+	if ((surf.flags & kGeomTwoSided) != 0u && (surf.flags & (kGeomTree | kGeomGrass)) != 0u)
+	{
+		const float ndotl_back = saturate(dot(-N, g_to_sun));
+		if (ndotl_back > 0.0f)
+			direct += g_sun_color_lin * (ndotl_back * (g_foliage_trans != 0u ? rt_foliage_share(true) : kFoliageTransmission) * rt_trace_sun_visibility(scene, mask, world_pos, -N, rt_is_foliage(surf.flags)));
+	}
+	float3 indirect = use_probes ? rt_gi_irradiance(world_pos, N, V) : rt_sky_irradiance(N, true) * 1.8f;
+	indirect += rt_eval_refl_local_lights(surf, world_pos, scene, mask);
+
+	const float nv = max(dot(N, V), 1e-4f);
+	const float3 env = rt_env_brdf(m.f0, m.rough, nv);
+	// Atmospherics: metals keep 5% of the diffuse (METAL_DIFF_SUPPRESS), the specular share leaves the diffuse (transOut)
+	const float3 kd = (1.0f - saturate(m.metal) * (1.0f - (1.0f - surf.albedo) * 0.05f)) * saturate(1.0f - env);
+	const float3 spec = rt_ggx_spec(N, V, g_to_sun, m.rough, m.f0) * sun;
+	return surf.albedo * kd * (direct + indirect) + spec + env * indirect;
+}
+
+// RTX: ray cone width at a reflection hit: the pixel's angle over the whole path plus the lobe of the primary
+// surface (alpha = roughness^2 ~ half-angle of the GGX lobe; halved, the temporal filter averages the jittered rays)
+float rt_refl_cone_width(float4x4 inv_view_proj, float3 cam_pos, float2 ndc, float full_h, float primary_dist, float hit_t, float primary_rough)
+{
+	const float4 f0p = mul(float4(ndc, 1.0f, 1.0f), inv_view_proj);
+	const float4 f1p = mul(float4(ndc + float2(0.0f, 2.0f / full_h), 1.0f, 1.0f), inv_view_proj);
+	const float pix = length(normalize(f1p.xyz / f1p.w - cam_pos) - normalize(f0p.xyz / f0p.w - cam_pos));
+	return pix * (primary_dist + hit_t) + hit_t * 0.5f * primary_rough * primary_rough;
 }
 
 #endif

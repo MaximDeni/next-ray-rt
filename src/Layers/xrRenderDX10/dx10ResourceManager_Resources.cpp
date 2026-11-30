@@ -438,6 +438,15 @@ SVS* CResourceManager::_CreateVS(LPCSTR _name)
 			compile_name = patched_name;
 		}
 #endif
+#ifdef USE_DX12
+		// RTX: the fog colour of the fog portals (portal.vs blends it per vertex)
+		xr_string rtx_fog_vs(src, src_size);
+		if (rtx::patch_fog_users(source.c_str(), rtx_fog_vs))
+		{
+			src = rtx_fog_vs.c_str();
+			src_size = u32(rtx_fog_vs.size());
+		}
+#endif
 		HRESULT const _hr = ::Render->shader_compile(compile_name, (DWORD const*)src, src_size, c_entry, c_target,
 		                                             D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, (void*&)_vs);
 
@@ -644,6 +653,14 @@ SPS* CResourceManager::_CreatePS(LPCSTR _name)
 		xr_string rtx_patched;
 		if (rtx::patch_water_shader(source.c_str(), src, src_size, rtx_patched))
 		{
+			src = rtx_patched.c_str();
+			src_size = u32(rtx_patched.size());
+		}
+		// RTX: the fog colour of the top level shaders that blend it themselves (water, LQ models)
+		xr_string rtx_fog_src(src, src_size);
+		if (rtx::patch_fog_users(source.c_str(), rtx_fog_src))
+		{
+			rtx_patched.swap(rtx_fog_src);
 			src = rtx_patched.c_str();
 			src_size = u32(rtx_patched.size());
 		}

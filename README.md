@@ -5,11 +5,11 @@ into the DX12 renderer of the [neXt-Ray engine](https://github.com/Ozicom23/next
 game (and of GAMMA's shader mods: Screen Space Shaders, Atmospherics) stays as it is; ray traced passes replace the
 effects that screen-space and shadow-map techniques can't do well.
 
-> **Version:** `rt-0.1.0`, based on neXt-Ray 0.2.2 ([changelog](CHANGELOG.md)). The game log and crash reports show it
-> (`neXt-Ray RT 0.1.0 (based on neXt-Ray 0.2.2)`).
+> **Version:** `rt-0.2.0`, based on neXt-Ray 0.2.2 ([changelog](CHANGELOG.md)). The game log and crash reports show it
+> (`neXt-Ray RT 0.2.0 (based on neXt-Ray 0.2.2)`).
 >
-> **Status: work in progress.** No binary release yet. Expect visual issues and changing defaults. RT is off by default
-> (`rt_enable 1` turns it on). Only the DX12 exe (`AnomalyDX12AVX.exe`) has it.
+> **Status: work in progress.** No binary release yet. Expect visual issues and changing defaults. RT is on by default on GPUs with
+> DXR 1.1 (`rt_enable 0` turns it off). Only the DX12 exe (`AnomalyDX12AVX.exe`) has it.
 
 > [!WARNING]
 > **Tested only with G.A.M.M.A. 0.9.5.** The RT passes read the G-buffer of GAMMA's shader mods (Screen Space Shaders
@@ -28,11 +28,17 @@ All passes use DXR 1.1 inline ray queries in compute shaders (`cs_6_6`); no ray 
 | Local light shadows | `rt_lights` | Shadows of spot and point lights instead of their shadow maps, soft with history |
 | Ambient occlusion | `rt_ao` | Replaces SSS AO |
 | Reflections | `rt_refl`, `rt_refl_water` | Glossy world/weapon reflections and water, replacing SSR |
-| Indirect diffuse | `rt_gi`, `rt_gi_pixel` | One ray per pixel (half resolution by default) shaded from an NVIDIA SHaRC world-space radiance cache, denoised by NVIDIA NRD REBLUR. DDGI probes (two camera cascades) as fallback and for reflection hits |
+| Indirect diffuse | `rt_gi`, `rt_gi_pixel` | One ray per pixel (half resolution by default) shaded from an NVIDIA SHaRC world-space radiance cache, denoised by NVIDIA NRD REBLUR. DDGI probes (two camera cascades) as fallback and for reflection hits. Misses read the visible sky; colour bleeding, bounce strength and contrast are adjustable |
+| Foliage | `rt_foliage_trans` | Leaves and grass let part of the sun through (canopy shadows are not solid) |
+| Fog and sun shafts | `rt_fog`, `rt_sun_vol`, `rt_fog_lights` | The weather's fog lit by the sun through a ray traced visibility grid, by the visible sky and by lamps, fires and the torch; own density from the weather's visibility |
 
 Useful commands: `rt_stats` (scene and GPU time of every pass to the log), `rt_debug_view <n>` (debug views),
 `rt_reload_shaders` (recompile the RT shaders without restarting), `rt_gi_pixel_half 0/1`, `rt_gi_pixel_denoiser 0/1`.
 All `rt_*` commands are listed in `src/Layers/xrRender/xrRender_console.cpp`.
+
+**In-game settings:** with MCM (Mod Configuration Menu, part of G.A.M.M.A.) the main menu's MCM page has a
+"Ray tracing (RT)" section with the main settings; hovering over a setting shows what it does, its default and its
+console command (English and Russian). Changes apply at once and are saved in `user.ltx`.
 
 Requirements: G.A.M.M.A. 0.9.5 (see the warning above), a GPU with DXR 1.1, Shader Model 6.6 and native 16-bit types, Windows 10/11. Developed and tested on an
 NVIDIA RTX 5060 (8 GB) only.
@@ -60,7 +66,8 @@ On top of a working neXt-Ray install (see below):
   CMake step), `sdk/SHARC/include/*.h`.
 - `dxcompiler.dll` and `dxil.dll` from the [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler)
   into `Anomaly\bin`.
-- In the game console: `rt_enable 1`.
+- `gamedata/scripts/rtx_settings_mcm.script` and `gamedata/configs/text/{eng,rus}/ui_st_rtx_settings.xml` into
+  `Anomaly\gamedata` (or a mod folder) for the in-game settings page.
 
 ## Credits and sources
 

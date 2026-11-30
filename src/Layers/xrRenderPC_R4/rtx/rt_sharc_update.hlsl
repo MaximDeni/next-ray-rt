@@ -55,7 +55,7 @@ void main(uint3 id : SV_DispatchThreadID)
 		HitSurface next;
 		if (!gip_trace(pos + surf.normal * 0.02f, dir, 300.0f, mask, ray_flags, t, next, front))
 		{
-			SharcUpdateMiss(params, state, rt_sky_probe_radiance(dir));
+			SharcUpdateMiss(params, state, rt_gi_sky_miss(dir));
 			return;
 		}
 		if (!front && (next.flags & kGeomTwoSided) == 0u)

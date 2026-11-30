@@ -1771,6 +1771,9 @@ public:
 		// RTX: the sun passes' shadow read goes through the ray traced mask, combine_1 through DDGI (r4_rtx)
 		xr_string rtx_patched;
 		if (rtx::patch_sun_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
+		    rtx::patch_sun_vol_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
+		    rtx::patch_fog_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
+		    rtx::patch_lmodel_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
 		    rtx::patch_light_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
 		    rtx::patch_combine_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
 		    rtx::patch_water_shader(pFileName, (LPCSTR)data, size, rtx_patched))
@@ -1779,6 +1782,16 @@ public:
 			size = u32(rtx_patched.size());
 			data = xr_alloc<u8>(size + 1);
 			CopyMemory(data, rtx_patched.c_str(), size);
+			data[size] = 0;
+		}
+		// RTX: the fog colour of the shaders that blend it themselves (water after its own patch, portals, LQ models)
+		xr_string fog_src((LPCSTR)data, size);
+		if (rtx::patch_fog_users(pFileName, fog_src))
+		{
+			xr_free(data);
+			size = u32(fog_src.size());
+			data = xr_alloc<u8>(size + 1);
+			CopyMemory(data, fog_src.c_str(), size);
 			data[size] = 0;
 		}
 #endif
@@ -2435,19 +2448,31 @@ HRESULT CRender::shader_compile(
 	// RTX: SIGMA square-root shadow encoding uses rtx_sun.y in accum_sun*
 	if (!strncmp(name, "accum_sun", 9))
 	{
-		sh_name[len] = 'b';
+		sh_name[len] = 'c'; // lmodel.h leaf transmission glow
+		++len;
+	}
+	// RTX: the old water, the fog portals and the LQ models read rtx_fog and $user$rtx_fog
+	if (!strncmp(name, "water", 5) || !strncmp(name, "portal", 6) || !strncmp(name, "model_def_lq", 12))
+	{
+		sh_name[len] = 'o'; // RTX: own fog density
+		++len;
+	}
+	// RTX: accum_volumetric_sun* reads rtx_vol and $user$rtx_vol
+	if (!strncmp(name, "accum_volumetric_sun", 20))
+	{
+		sh_name[len] = 'c'; // the integrals from the fog's march
 		++len;
 	}
 	// RTX: ssfx_water / ssfx_water_ssr read rtx_water and $user$rtx_water
 	if (!strncmp(name, "ssfx_water", 10))
 	{
-		sh_name[len] = 'j';
+		sh_name[len] = 's'; // RTX: own fog density
 		++len;
 	}
 	// RTX: combine_1 (+ hmodel.h) reads $user$rtx_refl, $user$rtx_ao and rtx_* uniforms
 	if (!strncmp(name, "combine_1", 9))
 	{
-		sh_name[len] = 'j';
+		sh_name[len] = 'z'; // RTX: rt_gi_flora_shade, rt_gi_contrast;: own fog density, GAMMA skyblend kept;: flat fill off on valid per-pixel GI
 		++len;
 	}
 #endif

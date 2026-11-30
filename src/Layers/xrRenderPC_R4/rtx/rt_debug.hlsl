@@ -259,12 +259,25 @@ void main(uint3 id : SV_DispatchThreadID)
 			g_out[id.xy] = float4(has_mat ? rt_linear_to_srgb(surf.albedo) : float3(1, 0, 1), 1.0);
 			return;
 		}
+		if (g_mode == 12)
+		{
+			// RTX: reflection-hit material along the camera ray: R roughness, G metalness, B bump gloss (0 = no bump,
+			// the fallback gloss is used); magenta: no material
+			if (!has_mat)
+			{
+				g_out[id.xy] = float4(1, 0, 1, 1);
+				return;
+			}
+			const RTMaterial m = rt_hit_material(surf);
+			g_out[id.xy] = float4(m.rough, m.metal, surf.gloss >= 0.0f ? 0.25f + 0.75f * surf.gloss : 0.0f, 1.0);
+			return;
+		}
 		if (g_mode == 7)
 		{
 			g_out[id.xy] = float4((surf.flags != 0u || has_mat) ? (surf.normal * 0.5 + 0.5) : float3(1, 0, 1), 1.0);
 			return;
 		}
-		// mode 8: ray hit shading with direct sun + sky irradiance (indirect = 0), tonemapped
+		// mode 8: ray hit shading with direct sun + sky irradiance (indirect = 0 for), tonemapped
 		if (!has_mat)
 		{
 			g_out[id.xy] = float4(1, 0, 1, 1);

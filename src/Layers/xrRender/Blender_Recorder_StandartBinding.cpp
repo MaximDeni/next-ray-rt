@@ -212,6 +212,44 @@ class cl_fog_color : public R_constant_setup
 
 static cl_fog_color binder_fog_color;
 
+#ifdef USE_DX12
+namespace rtx { bool fog_active(); bool fog_shafts_active(); }
+// RTX: x: 1 the ray traced fog colour is valid this frame; y: 1 the sun shafts' integrals too; z, w: projection
+// _11, _22 (view position -> grid)
+class cl_rtx_fog : public R_constant_setup
+{
+	virtual void setup(R_constant* C)
+	{
+		RCache.set_c(C, rtx::fog_active() ? 1.f : 0.f, rtx::fog_shafts_active() ? 1.f : 0.f, Device.mProject._11, Device.mProject._22);
+	}
+};
+static cl_rtx_fog binder_rtx_fog;
+// RTX: diagnostic controls do not alter the existing shafts/projection uniform.
+extern int ps_rtx_fog_debug, ps_rtx_fog_fixes;
+extern float ps_rtx_fog_phase_g, ps_rtx_fog_torch;
+class cl_rtx_fog_ctl : public R_constant_setup
+{
+	virtual void setup(R_constant* C)
+	{
+		RCache.set_c(C, float(ps_rtx_fog_debug), float(ps_rtx_fog_fixes), ps_rtx_fog_phase_g, ps_rtx_fog_torch);
+	}
+};
+static cl_rtx_fog_ctl binder_rtx_fog_ctl;
+// RTX: the medium's own density in the material shaders: x rt_fog_density, y camera world height; vy: view -> world y
+extern float ps_rtx_fog_density;
+class cl_rtx_fog_med : public R_constant_setup
+{
+	virtual void setup(R_constant* C) { RCache.set_c(C, ps_rtx_fog_density, Device.vCameraPosition.y, 0.f, 0.f); }
+};
+static cl_rtx_fog_med binder_rtx_fog_med;
+class cl_rtx_fog_vy : public R_constant_setup
+{
+	virtual void setup(R_constant* C) { RCache.set_c(C, Device.mInvView._12, Device.mInvView._22, Device.mInvView._32, 0.f); }
+};
+static cl_rtx_fog_vy binder_rtx_fog_vy;
+
+#endif
+
 static class cl_wind_params : public R_constant_setup
 {
 	u32 marker;
@@ -1468,6 +1506,12 @@ void CBlender_Compile::SetMapping()
 	r_Constant_per_frame("fog_plane", &binder_fog_plane);
 	r_Constant_per_frame("fog_params", &binder_fog_params);
 	r_Constant("fog_color", &binder_fog_color);
+#ifdef USE_DX12
+	r_Constant("rtx_fog_ctl", &binder_rtx_fog_ctl);
+	r_Constant("rtx_fog_med", &binder_rtx_fog_med);
+	r_Constant("rtx_fog_vy", &binder_rtx_fog_vy);
+	r_Constant("rtx_fog", &binder_rtx_fog); // RTX
+#endif
 	r_Constant_per_frame("wind_params", &binder_wind_params);
 #endif
 	// time

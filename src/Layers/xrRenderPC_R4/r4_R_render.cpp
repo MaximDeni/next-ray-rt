@@ -334,18 +334,22 @@ void CRender::Render()
 		}
 	}
 
+#ifdef USE_DX12
+	// RTX: build the medium even at night, before either sun or local-light accumulation.
+	if (bSUN) rtx::sun_shadows(Target);
+	rtx::sun_volume(Target);
+	rtx::fog_volume(Target);
+#endif
 	// Directional light - fucking sun
 	if (bSUN) //bSUN && Device.dwFrame & 1 --Delayed sun update. Worth to check it in future
 	{
 		PIX_EVENT(DEFER_SUN);
 		RImplementation.stats.l_visible ++;
-#ifdef USE_DX12
-		rtx::sun_shadows(Target); // RTX: the ray traced sun shadow mask the cascades' passes read (rt_sun)
-#endif
 		render_sun_cascades();
 		Target->increment_light_marker();
 		Target->accum_direct_blend();
 	}
+
 
 	phase = PHASE_NORMAL;
 

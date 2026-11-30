@@ -29,10 +29,10 @@ cbuffer GipConstants : register(b0)
 	uint g_resolved_idx;                // 33
 	uint g_capacity;                    // 34
 	float g_sharc_scale;                // 35
-	float g_pad36;                      // 36
+	float g_gi_sky;                     // 36 RTX: rt_gi_sky, sky share of the final gather (rt_gip only)
 	uint g_bounces;                     // 37
 	float g_terrain_high_dist;          // 38
-	float g_pad39;                      // 39
+	float g_gi_bounce;                  // 39 RTX: rt_gi_bounce, bounce share of the final gather (rt_gip only)
 	float3 g_cam_prev;                  // 40..42
 	uint g_accum_frames;                // 43
 	uint g_stale_frames;                // 44
@@ -40,6 +40,13 @@ cbuffer GipConstants : register(b0)
 	uint g_aux1;                        // 46
 	uint g_aux2;                        // 47
 };
+
+// RTX: what a GI ray that leaves the scene sees: the visible sky blurred to mip 5 (RTXPT step 2's env mip),
+// g_aux2 bit 1 (rt_gi_shade 32) falls back to the old ambient cubemap for comparison
+float3 rt_gi_sky_miss(float3 dir)
+{
+	return (g_aux2 & 2u) != 0u ? rt_sky_probe_radiance(dir) : rt_sky_visible(dir, 5.0f, 1.0f);
+}
 
 // RTX, after NVIDIA's advice (SHARC issue #7): the cache keeps only the light that arrived from further along the
 // path (indirect). A vertex's own direct light reaches the earlier vertices only (SHARC_SEPARATE_EMISSIVE), and every
@@ -155,7 +162,7 @@ float3 gip_fallback_indirect(HitSurface s)
 	return s.albedo * g_amb_color_lin;
 }
 
-// The camera ray through a pixel. g_inv_view_proj carries the upscaler's jitter (common_constants), so the ray goes
+// The camera ray through a pixel. g_inv_view_proj carries the upscaler's jitter, so the ray goes
 // where the G-buffer sample was taken.
 float3 gip_camera_dir(uint2 full_xy)
 {

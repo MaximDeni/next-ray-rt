@@ -600,7 +600,8 @@ void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix&
 		RCache.set_c("m_sunmask", m_clouds_shadow);
 #ifdef USE_DX12
 		// RTX: the patched sun passes read the ray traced mask instead of the shadow map while x is 1 (r4_rtx); y is 1 for NRD SIGMA sqrt-encoded shadow
-		RCache.set_c("rtx_sun", rtx::sun_active() ? 1.f : 0.f, rtx::sun_sigma_active() ? 1.f : 0.f, 0.f, 0.f);
+		RCache.set_c("rtx_sun", rtx::sun_active() ? 1.f : 0.f, rtx::sun_sigma_active() ? 1.f : 0.f,
+		             ps_rtx_foliage_trans ? ps_rtx_foliage_glow : 0.f, 0.f); // z: leaf transmission glow
 #endif
 
 		if (sub_phase == SE_SUN_FAR)
@@ -1206,6 +1207,11 @@ void CRenderTarget::accum_direct_lum()
 
 void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 Offset, const Fmatrix& mShadow)
 {
+#ifdef USE_DX12
+	// RTX: the unified medium already scatters this sun/moon, including weak clear-air haze.
+	// Atmospherics' second phase / SIGMA_T integral must not be added to the same camera segment.
+	if (rtx::fog_active() && (ps_rtx_fog_fixes & 1)) return;
+#endif
 	PIX_EVENT(accum_direct_volumetric);
 
 	if (!(ps_sunshafts_mode == R2SS_VOLUMETRIC || ps_sunshafts_mode == R2SS_COMBINE_SUNSHAFTS))
@@ -1280,11 +1286,17 @@ void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 Offset, con
 
 		// setup
 		//RCache.set_Element			(s_accum_direct_volumetric->E[sub_phase]);
+#ifdef USE_DX12
+		rtx::sun_volume_bind(Element._get()); // RTX: before set_Element binds the pass's textures
+#endif
 		RCache.set_Element(Element);
 		RCache.set_CullMode(CULL_CCW);
 		//		RCache.set_c				("Ldynamic_dir",		L_dir.x,L_dir.y,L_dir.z,0 );
 		RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, 0);
 		RCache.set_c("m_shadow", mShadow);
+#ifdef USE_DX12
+		rtx::sun_volume_constants();
+#endif
 		Fmatrix m_Texgen;
 		m_Texgen.identity();
 		RCache.xforms.set_W(m_Texgen);

@@ -103,6 +103,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
 	const float4 gb = g_position[id.xy];
 	const float depth = gb.z;
+	const bool receiver_foliage = abs(rt_unpack_mtl(gb.w) - 1.161290f) < 0.02f; // RTX: GAMMA flora slot
 	const bool soft = g_tan_half > 0.0;
 	const uint nrd_viewz_uav = asuint(g_view[0][3]);
 	const uint nrd_norm_uav = asuint(g_view[1][3]);
@@ -221,6 +222,9 @@ void main(uint3 id : SV_DispatchThreadID)
 			sdir = jittered;
 	}
 
+	// RTX: leaves let the sun through stochastically, a new draw per pixel and frame (the denoisers average it)
+	const uint fseed = rt_pcg(id.x * 1973u + id.y * 9277u + g_frame * 26699u);
+	uint fpass = 0u;
 	RayDesc ray;
 	ray.Origin = origin;
 	ray.Direction = sdir;
@@ -233,7 +237,7 @@ void main(uint3 id : SV_DispatchThreadID)
 		RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
 		q.TraceRayInline(g_scene, RAY_FLAG_NONE, g_mask, ray);
 		while (q.Proceed())
-			if (rt_alpha_pass(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
+			if (rt_shadow_blocks(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), fseed, fpass, receiver_foliage))
 				q.CommitNonOpaqueTriangleHit();
 		g_out[id.xy] = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
 	}
@@ -243,7 +247,7 @@ void main(uint3 id : SV_DispatchThreadID)
 		RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
 		q.TraceRayInline(g_scene, RAY_FLAG_NONE, g_mask, ray);
 		while (q.Proceed())
-			if (rt_alpha_pass(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
+			if (rt_shadow_blocks(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), fseed, fpass, receiver_foliage))
 				q.CommitNonOpaqueTriangleHit();
 		const float dist_to_occ = (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) ? max(q.CommittedRayT(), 0.01) : NRD_FP16_MAX;
 		RWTexture2D<float> out_pen = ResourceDescriptorHeap[g_raw_uav];
@@ -255,7 +259,7 @@ void main(uint3 id : SV_DispatchThreadID)
 		RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
 		q.TraceRayInline(g_scene, RAY_FLAG_NONE, g_mask, ray);
 		while (q.Proceed())
-			if (rt_alpha_pass(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
+			if (rt_shadow_blocks(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), fseed, fpass, receiver_foliage))
 				q.CommitNonOpaqueTriangleHit();
 		const bool hit = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 		RWTexture2D<float2> out_raw = ResourceDescriptorHeap[g_raw_uav];

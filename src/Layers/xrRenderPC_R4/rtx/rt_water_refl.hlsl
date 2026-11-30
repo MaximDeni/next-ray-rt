@@ -1,4 +1,4 @@
-// RTX water reflections (cs_6_6, inline ray tracing\).
+// RTX water reflections (cs_6_6, inline ray tracing),.
 // Input: the water surface "G-buffer" written by the patched ssfx_water_ssr.ps (rtx_water.x = 1) into
 // $user$rtx_water_gb: (world normal x, world normal z, view-space depth, 1) per water pixel, 0 elsewhere.
 // Output: $user$rtx_water, linear HDR pre-tonemap radiance of the mirror reflection (flat surface normal, as SSS
@@ -94,8 +94,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
 				{
 					const float3 hit_pos = ray.Origin + dir * rq.CommittedRayT();
 					HitSurface surf;
+					const float cone = rt_refl_cone_width(g_inv_view_proj, g_cam_pos, ndc, float(g_full_h), gb.z / cos_view, rq.CommittedRayT(), 0.0f);
 					if (rt_hit_surface(rq.CommittedInstanceID(), rq.CommittedGeometryIndex(), rq.CommittedPrimitiveIndex(),
-					                   rq.CommittedTriangleBarycentrics(), rq.CommittedObjectToWorld3x4(), dir, surf))
+					                   rq.CommittedTriangleBarycentrics(), rq.CommittedObjectToWorld3x4(), dir, surf, cone))
 						hdr = rt_shade_reflection_hit(surf, hit_pos, dir, g_scene, g_mask);
 					else
 						hdr = float3(0.12f, 0.12f, 0.12f) * rt_sky_irradiance(n, true) * 1.8f;

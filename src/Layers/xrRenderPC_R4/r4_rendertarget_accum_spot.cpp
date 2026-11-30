@@ -290,6 +290,10 @@ void CRenderTarget::accum_spot(light* L)
 
 void CRenderTarget::accum_volumetric_lv(light* L)
 {
+#ifdef USE_DX12
+	if (rtx::fog_light_replaced(L))
+		return; // RTX: this source already scatters in the RT medium
+#endif
 	//LV: Point lights will be fixed later... I hope
 	if (L == nullptr)
 		return;
@@ -404,6 +408,10 @@ void CRenderTarget::accum_volumetric_lv(light* L)
 
 void CRenderTarget::accum_volumetric(light* L)
 {
+#ifdef USE_DX12
+	if (rtx::fog_light_replaced(L))
+		return; // RTX: this source already scatters in the RT medium
+#endif
 	// [ SSS ] Fade through distance volumetric lights.
 	if (ps_ssfx_volumetric.x > 0)
 	{

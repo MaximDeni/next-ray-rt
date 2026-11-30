@@ -39,6 +39,9 @@ light::light()
 	omnipart_num = 0;
 	sss_id = -1;
 	sss_refresh = 0;
+#ifdef USE_DX12
+	sss_is_playerlight = false; // RTX: otherwise ordinary sources can inherit an undefined player flag.
+#endif
     sss_remove_latency = 0;
 
 
