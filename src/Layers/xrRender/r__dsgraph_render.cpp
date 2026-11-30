@@ -438,6 +438,13 @@ void CDSGraphManager::r_dsgraph_render_hud()
 	PROF_EVENT("r_dsgraph_render_hud");
 	CHudInitializer initializer(true);
 
+#ifdef USE_DX12
+	// RTX: the hands and weapon go into the RT scene for their own shadows; the graph is cleared as it's drawn
+	rtx::hud_begin();
+	for (const auto& item : RGraph.mapHUD)
+		rtx::hud_add(item.pVisual, item.pMatrix);
+#endif
+
 	// Rendering
 	RImplementation.rmNear();
 	r_dsgraph_render_graph_sorted(RGraph.mapHUD);

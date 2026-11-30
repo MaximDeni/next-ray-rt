@@ -82,6 +82,8 @@ float2 hash22(uint2 p)
 // Spatio-temporal blue-noise-like 2D sample in [0, 1)^2
 float2 stbn_sample(uint2 pix, uint frame)
 {
+	if (rt_rr_white())
+		return rt_white2(pix, frame, 0x11u);
 	const uint rank = bayer8(pix & 7u);
 	const float u0 = float(reversebits(rank) >> 26) * (1.0 / 64.0);
 	uint r = rank;
@@ -236,8 +238,42 @@ void main(uint3 id : SV_DispatchThreadID)
 		return;
 	}
 
+	// RTX: the hand or weapon shadowing itself. The world part is traced from the eye (above); the HUD part from
+	// the pixel's own point on the HUD model (its position through the HUD projection: NDC * g_view[.][3] is the same
+	// view ray in the world projection) toward the light, against kMaskHud (0x10) only
+	const uint hud_mask = g_mask & 0x10u;
+	bool hud_hit = false;
+	float hud_t = 0.0;
+	if (is_hud && hud_mask != 0u && g_view[0][3] > 0.0)
+	{
+		const float4 fh = mul(float4(ndc * float2(g_view[0][3], g_view[1][3]), 1, 1), g_inv_view_proj);
+		const float3 dir_h = normalize(fh.xyz / fh.w - g_cam_pos);
+		const float3 p_h = g_cam_pos + dir_h * (depth / max(dot(dir_h, g_cam_dir), 1e-4));
+		const float3 to_l = li.pos - p_h;
+		const float dl = length(to_l);
+		if (dot(n0, to_l) > 0.0 && dl > li.exclude)
+		{
+			RayDesc hr;
+			hr.Origin = p_h + n0 * (0.004 + depth * 0.004);
+			hr.Direction = to_l / dl;
+			hr.TMin = 0.0;
+			hr.TMax = min(dl - li.exclude, 4.0);
+			RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> hq;
+			hq.TraceRayInline(g_scene, RAY_FLAG_NONE, hud_mask, hr);
+			while (hq.Proceed())
+				if (rt_alpha_pass(hq.CandidateInstanceID(), hq.CandidateGeometryIndex(), hq.CandidatePrimitiveIndex(), hq.CandidateTriangleBarycentrics()))
+					hq.CommitNonOpaqueTriangleHit();
+			if (hq.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+			{
+				hud_hit = true;
+				hud_t = max(hq.CommittedRayT(), 0.01);
+			}
+		}
+	}
+
 	// grass (many alpha-tested blades) shadows only close to the camera, where its shadow can be seen
-	const uint mask = depth > 15.0 ? (g_mask & ~8u) : g_mask;
+	const uint wmask = g_mask & ~0x10u;
+	const uint mask = depth > 15.0 ? (wmask & ~8u) : wmask;
 	if (soft)
 	{
 		// closest hit: the blocker's distance sizes the penumbra
@@ -246,11 +282,13 @@ void main(uint3 id : SV_DispatchThreadID)
 		while (q.Proceed())
 			if (rt_alpha_pass(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
 				q.CommitNonOpaqueTriangleHit();
-		const bool hit = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+		const bool hit = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT || hud_hit;
 		float pen = -1.0;
 		if (hit)
 		{
-			const float b = max(q.CommittedRayT(), 0.01);
+			float b = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? max(q.CommittedRayT(), 0.01) : 1e9;
+			if (hud_hit)
+				b = min(b, hud_t);
 			pen = max(b * li.radius / max(len - b, 0.05), 0.0005);
 		}
 		RWTexture2D<float2> raw = ResourceDescriptorHeap[g_raw_uav];
@@ -263,6 +301,6 @@ void main(uint3 id : SV_DispatchThreadID)
 		while (q.Proceed())
 			if (rt_alpha_pass(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
 				q.CommitNonOpaqueTriangleHit();
-		g_out[pix] = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
+		g_out[pix] = (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT || hud_hit) ? 0.0 : 1.0;
 	}
 }

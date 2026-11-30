@@ -9,6 +9,9 @@ static const float s_dlss_scale[] = { 1.f / 3.f, 0.5f, 0.58f, 2.f / 3.f, 1.f };
 #ifdef XR_DLSS_SDK
 
 #include <nvsdk_ngx_helpers.h>
+#ifdef USE_DX12
+#include <nvsdk_ngx_helpers_dlssd.h>
+#endif
 
 #pragma comment(lib, "nvsdk_ngx_d.lib")
 
@@ -228,6 +231,48 @@ bool CDLSS::CreateFeature(u32 render_w, u32 render_h, u32 out_w, u32 out_h, u32 
 
 	NVSDK_NGX_Handle* handle = nullptr;
 #ifdef USE_DX12
+	// RTX: DLSS Ray Reconstruction in place of DLSS SR (rt_rr 1, ray tracing on): one network denoises the RT signals
+	// and upscales; the RT passes then hand it raw signals (g_rtx_rr_live). Same place in the frame as SR: after the
+	// post-processing of SSS/Atmospherics, on the tonemapped scene. nvngx_dlssd.dll next to the exe
+	{
+		extern int ps_rtx_rr;
+		extern int ps_rtx_enable;
+		extern bool g_rtx_rr_live;
+		g_rtx_rr_live = false;
+		m_rr = false;
+		int rr_available = 0;
+		NVSDK_NGX_Parameter_GetI((NVSDK_NGX_Parameter*)m_params, NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, &rr_available);
+		if (ps_rtx_rr && ps_rtx_enable)
+		{
+			NVSDK_NGX_DLSSD_Create_Params rc = {};
+			rc.InDenoiseMode = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
+			rc.InRoughnessMode = NVSDK_NGX_DLSS_Roughness_Mode_Packed;
+			rc.InUseHWDepth = NVSDK_NGX_DLSS_Depth_Type_HW;
+			rc.InWidth = render_w; rc.InHeight = render_h;
+			rc.InTargetWidth = out_w; rc.InTargetHeight = out_h;
+			rc.InPerfQualityValue = to_ngx_quality(quality);
+			rc.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
+			NVSDK_NGX_Result rr_res = NVSDK_NGX_Result_Fail;
+			NVSDK_NGX_Parameter* rp = (NVSDK_NGX_Parameter*)m_params;
+			HW.pContext->ExecuteNative([&](dx12::Context::NativeRecorder& r) {
+				rr_res = NGX_D3D12_CREATE_DLSSD_EXT(r.List(), 1, 1, &handle, rp, &rc);
+			});
+			HW.pContext->Synchronize();
+			if (NVSDK_NGX_SUCCEED(rr_res) && handle)
+			{
+				m_rr = true;
+				g_rtx_rr_live = true;
+				m_handle = handle;
+				m_eval_failures = 0;
+				m_eval_failed = false;
+				Msg("* DLSS: Ray Reconstruction created, %ux%u -> %ux%u, quality %u", render_w, render_h, out_w, out_h, quality);
+				return true;
+			}
+			Msg("! DLSS: Ray Reconstruction not created (0x%08x, available %d): DLSS SR instead (nvngx_dlssd.dll next to the exe?)",
+			    u32(rr_res), rr_available);
+			handle = nullptr;
+		}
+	}
 	// Recorded on the frame's command list (node masks 1: single GPU), submitted right away; the context's recording
 	// thread runs it, this one waits for it
 	NVSDK_NGX_Result res = NVSDK_NGX_Result_Fail;
@@ -254,6 +299,11 @@ bool CDLSS::CreateFeature(u32 render_w, u32 render_h, u32 out_w, u32 out_h, u32 
 
 void CDLSS::ReleaseFeature()
 {
+	{
+		extern bool g_rtx_rr_live;
+		g_rtx_rr_live = false;
+		m_rr = false;
+	}
 	if (m_handle)
 	{
 #ifdef USE_DX12
@@ -272,6 +322,61 @@ bool CDLSS::Evaluate(const UpscalerEvalParams& p)
 {
 	if (!m_handle)
 		return false;
+#ifdef USE_DX12
+	if (m_rr)
+	{
+		if (!p.rr_diffuse || !p.rr_specular || !p.rr_normals)
+			return false;
+		const bool failed_before = m_eval_failed.exchange(false);
+		struct Mats { float w2v[16]; float v2c[16]; } mats;
+		memcpy(mats.w2v, p.world_to_view, sizeof(mats.w2v));
+		memcpy(mats.v2c, p.view_to_clip, sizeof(mats.v2c));
+		dx12::Resource* color = p.color; dx12::Resource* output = p.output; dx12::Resource* depth = p.depth;
+		dx12::Resource* motion = p.motion; dx12::Resource* reactive = p.reactive;
+		dx12::Resource* diff = p.rr_diffuse; dx12::Resource* spec = p.rr_specular; dx12::Resource* nrm = p.rr_normals;
+		NVSDK_NGX_Handle* handle = (NVSDK_NGX_Handle*)m_handle;
+		NVSDK_NGX_Parameter* params = (NVSDK_NGX_Parameter*)m_params;
+		const UpscalerEvalParams q = p;
+		HW.pContext->ExecuteNative([this, q, mats, color, output, depth, motion, reactive, diff, spec, nrm, handle, params](dx12::Context::NativeRecorder& r) mutable {
+			const D3D12_RESOURCE_STATES rd = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+			r.Transition(color, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+			r.Transition(depth, rd);
+			r.Transition(motion, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+			if (reactive)
+				r.Transition(reactive, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+			r.Transition(diff, rd); r.Transition(spec, rd); r.Transition(nrm, rd);
+			r.Transition(output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			NVSDK_NGX_D3D12_DLSSD_Eval_Params e = {};
+			e.pInColor = color->Native();
+			e.pInOutput = output->Native();
+			e.pInDepth = depth->Native();
+			e.pInMotionVectors = motion->Native();
+			e.pInBiasCurrentColorMask = reactive ? reactive->Native() : nullptr;
+			e.pInDiffuseAlbedo = diff->Native();
+			e.pInSpecularAlbedo = spec->Native();
+			e.pInNormals = nrm->Native();
+			e.pInRoughness = nrm->Native(); // packed in the normals' w (InRoughnessMode packed)
+			e.InJitterOffsetX = q.jitter_x;
+			e.InJitterOffsetY = q.jitter_y;
+			e.InMVScaleX = q.mv_scale_x;
+			e.InMVScaleY = q.mv_scale_y;
+			e.InRenderSubrectDimensions.Width = q.render_w;
+			e.InRenderSubrectDimensions.Height = q.render_h;
+			e.InReset = q.reset ? 1 : 0;
+			e.InFrameTimeDeltaInMsec = q.frame_time_ms;
+			e.pInWorldToViewMatrix = mats.w2v;
+			e.pInViewToClipMatrix = mats.v2c;
+			const NVSDK_NGX_Result res = NGX_D3D12_EVALUATE_DLSSD_EXT(r.List(), handle, params, &e);
+			if (NVSDK_NGX_FAILED(res))
+			{
+				if (m_eval_failures++ < 8)
+					Msg("! DLSS: Ray Reconstruction evaluate failed (0x%08x)", u32(res));
+				m_eval_failed = true;
+			}
+		});
+		return !failed_before;
+	}
+#endif
 
 #ifdef USE_DX12
 	// The resources are set where the evaluation is recorded

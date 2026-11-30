@@ -6,6 +6,7 @@ function on_mcm_load()
 		{ id = "rtx_general", sh = true, gr = {
 			{ id = "about", type = "desc", text = "ui_mcm_rtx_about" },
 			{ id = "rt_enable", type = "check", val = 1, cmd = "rt_enable", bool_to_num = true, def = true, hint = "rtx_rt_enable" },
+			{ id = "rt_rr", type = "check", val = 1, cmd = "rt_rr", bool_to_num = true, def = true, hint = "rtx_rt_rr", vid = true },
 		} },
 		{ id = "rtx_shadows", sh = true, gr = {
 			{ id = "rt_sun", type = "check", val = 1, cmd = "rt_sun", bool_to_num = true, def = true, hint = "rtx_rt_sun" },
@@ -41,7 +42,7 @@ function on_mcm_load()
 		{ id = "rtx_ao", sh = true, gr = {
 			{ id = "rt_ao", type = "check", val = 1, cmd = "rt_ao", bool_to_num = true, def = true, hint = "rtx_rt_ao" },
 			{ id = "rt_ao_half", type = "check", val = 1, cmd = "rt_ao_half", bool_to_num = true, def = false, hint = "rtx_rt_ao_half" },
-			{ id = "rt_ao_rays", type = "track", val = 2, cmd = "rt_ao_rays", min = 1, max = 4, step = 1, prec = 0, def = 2, hint = "rtx_rt_ao_rays" },
+			{ id = "rt_ao_rays", type = "track", val = 2, cmd = "rt_ao_rays", min = 1, max = 4, step = 1, prec = 0, def = 1, hint = "rtx_rt_ao_rays" },
 			{ id = "rt_ao_radius", type = "track", val = 2, cmd = "rt_ao_radius", min = 0.2, max = 5, step = 0.05, prec = 2, def = 1.25, hint = "rtx_rt_ao_radius" },
 			{ id = "rt_ao_intensity", type = "track", val = 2, cmd = "rt_ao_intensity", min = 0, max = 3, step = 0.05, prec = 2, def = 2, hint = "rtx_rt_ao_intensity" },
 			{ id = "rt_ao_gi", type = "track", val = 2, cmd = "rt_ao_gi", min = 0, max = 1, step = 0.05, prec = 2, def = 0.25, hint = "rtx_rt_ao_gi" },

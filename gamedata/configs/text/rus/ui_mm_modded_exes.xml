@@ -1444,4 +1444,55 @@
 	<string id="ui_mm_modded_exes_optimizations_keyboard_buffer_size">
 		<text>Буфер ввода для клавиатуры (keyboard_buffer_size)</text>
 	</string>
+	<string id="ui_mm_video_basic_framegen">
+		<text>Генерация кадров</text>
+	</string>
+	<string id="ui_mm_video_basic_framegen_desc">
+		<text>Только DX12. Между отрисованными кадрами показываются сгенерированные: движение плавнее ценой чуть большей задержки ввода. Нужен включённый апскейлер. AMD FSR работает на любой видеокарте, Intel XeSS нужен Shader Model 6.4. NVIDIA DLSS Frame Generation нужны RTX 40/50 и аппаратное планирование GPU, включает NVIDIA Reflex, генерирует до 5 кадров (RTX 50); включение и выключение требуют перезапуска игры. Лучше всего от 45 отрисованных кадров в секунду. (r4_framegen)</text>
+	</string>
+	<string id="ui_mm_lst_framegen_off">
+		<text>Выкл.</text>
+	</string>
+	<string id="ui_mm_lst_framegen_fsr">
+		<text>AMD FSR</text>
+	</string>
+	<string id="ui_mm_lst_framegen_xess">
+		<text>Intel XeSS</text>
+	</string>
+	<string id="ui_mm_lst_framegen_dlss">
+		<text>NVIDIA DLSS Frame Generation</text>
+	</string>
+	<string id="ui_mm_video_basic_dlssg_frames">
+		<text>DLSS Frame Generation: кадры</text>
+	</string>
+	<string id="ui_mm_video_basic_dlssg_frames_desc">
+		<text>Сколько кадров генерировать на один отрисованный: 1 — x2, 5 — x6. Ограничено видеокартой: до x2 на RTX 40, до x6 на RTX 50 (многокадровая генерация). Применяется сразу. (r4_dlssg_frames)</text>
+	</string>
+	<string id="ui_mm_video_basic_dlssg_dynamic">
+		<text>DLSS Frame Generation: динамически</text>
+	</string>
+	<string id="ui_mm_video_basic_dlssg_dynamic_desc">
+		<text>Драйвер сам подбирает число сгенерированных кадров под частоту монитора (RTX 50, свежий драйвер); настройка «кадры» тогда не действует. (r4_dlssg_dynamic)</text>
+	</string>
+	<string id="ui_mm_lst_dlssg_dynamic_off">
+		<text>Выкл.</text>
+	</string>
+	<string id="ui_mm_lst_dlssg_dynamic_on">
+		<text>Вкл.</text>
+	</string>
+	<string id="ui_mm_video_basic_reflex">
+		<text>NVIDIA Reflex</text>
+	</string>
+	<string id="ui_mm_video_basic_reflex_desc">
+		<text>DX12, видеокарты NVIDIA. Уменьшает задержку ввода, когда упираемся в видеокарту: драйвер начинает каждый кадр точно вовремя, без очереди кадров. «Вкл. + Boost» ещё держит частоты GPU высокими. С DLSS Frame Generation включён всегда. Ограничение FPS (r__framelimit) тогда выполняет драйвер. Включение из «Выкл.» и выключение требуют перезапуска игры. (r4_reflex)</text>
+	</string>
+	<string id="ui_mm_lst_reflex_off">
+		<text>Выкл.</text>
+	</string>
+	<string id="ui_mm_lst_reflex_on">
+		<text>Вкл.</text>
+	</string>
+	<string id="ui_mm_lst_reflex_boost">
+		<text>Вкл. + Boost</text>
+	</string>
 </string_table>

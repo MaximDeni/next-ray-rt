@@ -12,6 +12,7 @@
 //   rt_reload_shaders      compiles bin\rtx\*.hlsl again (DXC: bin\dxcompiler.dll + dxil.dll)
 class CRenderTarget;
 class light;
+class dxRender_Visual;
 
 // Stage 3: ray traced sun shadows. Before the sun's cascades a compute pass traces a ray toward the sun from every
 // G-buffer pixel into a mask (R8, $user$rtx_sun); accum_sun_near/far (patched as #included, patch_sun_shader) read
@@ -21,6 +22,10 @@ class light;
 namespace rtx
 {
 	void frame(CRenderTarget* t); // after the combine, before the upscaler: rt_Color at render resolution
+	bool primary_hits(CRenderTarget* t); // one camera ray per G-buffer pixel, shared by sun shadows, RTAO and the GI gather
+	void hud_begin(); // the HUD graph is about to be drawn (and cleared): start this frame's snapshot
+	void hud_add(dxRender_Visual* V, const Fmatrix* xform); // one HUD leaf visual with its world transform
+	void scene_update(CRenderTarget* t); // the frame's BLAS/skinning/wind/TLAS update, first thing so it has its own GPU scope
 	void sun_shadows(CRenderTarget* t); // before the sun's cascades: the mask for this frame
 	void gi_frame(CRenderTarget* t); // before combine_1 while rt_Color holds G-buffer albedo: update DDGI probes
 	bool gi_active(); // DDGI volume active and applied in combine_1 (rt_gi 1)
@@ -28,12 +33,16 @@ namespace rtx
 	bool sun_active(); // the mask was written this frame
 	bool sun_sigma_active(); // NRD SIGMA wrote sqrt-encoded shadow to $user$rtx_sun this frame
 	bool patch_sun_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched);
+	bool sun_will_run(); // RT sun shadows this frame (the SSFX sun screen space shadows step aside)
+	bool lights_will_run(); // RT lamp shadows this frame (the SSFX lamp screen space shadows step aside)
 	bool refl_will_run(); // rt_refl is on and scene ready
 	bool refl_active();   // $user$rtx_refl was written this frame
 	bool reflections(CRenderTarget* t); // glossy RT reflections before combine_1 (independent of SSS SSR)
 	bool ao_active();     // $user$rtx_ao was written this frame
 	bool gip(CRenderTarget* t); // SHaRC cache + per-pixel indirect diffuse -> $user$rtx_gip
 	bool gip_active();
+	bool rr_guides(CRenderTarget* t); // DLSS RR guide buffers from the G-buffer (rt_Color still albedo), after gip
+	bool rr_get_guides(ID3DResource*& diffuse, ID3DResource*& specular, ID3DResource*& normals); // this frame's, for the upscaler
 	bool ao(CRenderTarget* t); // ray traced ambient occlusion before combine_1 (replaces phase_ssfx_ao)
 	void sun_volume(CRenderTarget* t); // sun visibility grid for the volumetric sun shafts (after sun_shadows)
 	bool sun_vol_active();

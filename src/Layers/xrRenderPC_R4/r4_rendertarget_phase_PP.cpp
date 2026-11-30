@@ -4,6 +4,9 @@
 #include "../../xrEngine/igame_persistent.h" // hud_params (r4_upscaler_jitter 2)
 #ifdef USE_DX12
 #include "r4_framegen.h"
+#ifdef USE_DX12
+#include "r4_rtx.h"
+#endif
 #endif
 extern int ps_r4_upscaler_jitter; // below, with upscale_end_scene
 extern int ps_r4_upscaler_scope_late;
@@ -730,6 +733,12 @@ void CRenderTarget::phase_upscale()
 		p.camera_far = -P._43 / (q - 1.f);
 		p.camera_fov_y = 2.f * atanf(1.f / P._22);
 		p.sharpness = ps_r4_fsr_sharpness;
+#ifdef USE_DX12
+		// RTX: DLSS Ray Reconstruction guides (rtx::rr_guides, written while rt_Color was the G-buffer albedo)
+		rtx::rr_get_guides(p.rr_diffuse, p.rr_specular, p.rr_normals);
+		memcpy(p.world_to_view, &Device.mView, sizeof(p.world_to_view));
+		memcpy(p.view_to_clip, &Device.mProject, sizeof(p.view_to_clip));
+#endif
 
 		// The upscaler binds its own state, start and leave with a clean context
 		// (OnFrameEnd clears the D3D context and RCache's cached state)

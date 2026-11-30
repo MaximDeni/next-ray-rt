@@ -54,6 +54,8 @@ float2 hash22(uint2 p)
 // Spatio-temporal blue-noise 2D sample in [0, 1)^2
 float2 stbn_sample(uint2 pix, uint sample_idx)
 {
+	if (rt_rr_white())
+		return rt_white2(pix, sample_idx, 0xA0u);
 	const uint rank = bayer8(pix & 7u);
 	const float u0 = float(reversebits(rank) >> 26) * (1.0f / 64.0f);
 	uint r = rank;
@@ -134,31 +136,16 @@ void main(uint3 id : SV_DispatchThreadID)
 		const float extra_far = high_terrain ? (0.06f / cos_surf) * cos_view : 0.0f;
 		const float tol_base = max(0.10f, depth * 0.05f);
 
-		RayDesc primary;
-		primary.Origin = g_cam_pos;
-		primary.Direction = dir;
-		primary.TMin = 0.05f;
-		primary.TMax = (depth / cos_view) * 1.1f + 0.5f;
-		RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> p;
-		// RTX: grass is in the primary ray for flora pixels: a blade then gets its own (sideways) geometric normal and
-		// its AO rays pass through the neighbouring blades, instead of starting from the ground behind it facing the sky
-		// RTX: grass is in the primary ray for flora pixels: a blade then gets its own (sideways) geometric normal and
-		// its AO rays pass through the neighbouring blades, instead of starting from the ground behind it facing the sky
-		p.TraceRayInline(g_scene, RAY_FLAG_NONE, m_flora ? g_mask : (g_mask & ~8u), primary);
-		while (p.Proceed())
-			if (rt_alpha_pass(p.CandidateInstanceID(), p.CandidateGeometryIndex(), p.CandidatePrimitiveIndex(), p.CandidateTriangleBarycentrics()))
-				p.CommitNonOpaqueTriangleHit();
-
-		if (p.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+		// RTX: non-flora pixels only reach here (flora keeps the G-buffer point), the same ray the shared buffer holds
+		float t;
+		float3 ng;
+		bool geom_ok, two;
+		if (rt_primary_hit(g_scene, g_mask & ~8u, full_xy, g_cam_pos, dir, (depth / cos_view) * 1.1f + 0.5f, t, ng, geom_ok, two))
 		{
-			const float t = p.CommittedRayT();
 			const float hit_z = t * cos_view;
 			if ((depth - hit_z) <= (tol_base + extra_near) && (hit_z - depth) <= (tol_base + extra_far))
 			{
-				uint hit_flags = 0u;
-				float3 ng;
-				if (rt_hit_geom_normal(p.CommittedInstanceID(), p.CommittedGeometryIndex(), p.CommittedPrimitiveIndex(),
-				                       p.CommittedObjectToWorld3x4(), dir, ng, hit_flags))
+				if (geom_ok)
 				{
 					n_geom = ng;
 					has_geom = true;

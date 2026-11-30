@@ -14,7 +14,7 @@ cbuffer Constants : register(b0)
 	float g_proj_y;
 	float g_max_dist;
 	uint g_frame;
-	uint g_pad0;
+	uint g_raw; // RTX: 1 under DLSS Ray Reconstruction: no spatial filter
 };
 
 float3 unpack_normal(float2 n)
@@ -46,6 +46,11 @@ void main(uint3 id : SV_DispatchThreadID)
 	const float center_s = hc.x;
 	float blocker = hc.y;
 	const float hlen = hc.z;
+	if (g_raw != 0u)
+	{
+		g_out[id.xy] = center_s;
+		return;
+	}
 
 	const int2 dim = int2(g_width, g_height);
 	if (blocker <= 0.0)

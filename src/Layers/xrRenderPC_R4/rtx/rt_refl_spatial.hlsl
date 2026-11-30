@@ -67,6 +67,11 @@ void main(uint3 id : SV_DispatchThreadID)
 	if (g_scale == 1u)
 	{
 		const float4 hc = hist_tex[clamp(int2(id.xy), int2(0, 0), refl_dim - 1)];
+		if ((g_skip_flags & 4u) != 0u) // RTX: DLSS Ray Reconstruction denoises: the raw sample
+		{
+			g_out[id.xy] = hc.a > 0.0f ? float4(max(hc.rgb, 0.0f), 1.0f) : 0.0f;
+			return;
+		}
 		if (surf_m.rough <= 0.04f && hc.a > 0.0f)
 		{
 			g_out[id.xy] = float4(max(hc.rgb, 0.0f), 1.0f);

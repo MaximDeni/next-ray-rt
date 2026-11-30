@@ -10,6 +10,7 @@
 #ifdef USE_DX12
 #include "r4_framegen.h"
 #include "r4_xefg.h"
+#include "r4_dlssg.h"
 #include <FidelityFX/host/ffx_frameinterpolation.h>
 #include <FidelityFX/host/ffx_opticalflow.h>
 #include <FidelityFX/host/backends/dx12/ffx_dx12.h>
@@ -228,9 +229,12 @@ bool create_swap_chain(IDXGIFactory* factory, ID3D12CommandQueue* queue, HWND hw
                        const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen, IDXGISwapChain1** out)
 {
 	if (!ps_r4_framegen)
-		return false;
+		// NVIDIA Reflex without frame generation: Streamline's swap chain, sl.dlss_g unloaded
+		return dlssg::reflex_wanted() && dlssg::create_swap_chain(factory, queue, hwnd, desc, fullscreen, out, false);
 	if (ps_r4_framegen == 2)
 		return xefg::create_swap_chain(factory, queue, hwnd, desc, fullscreen, out);
+	if (ps_r4_framegen == 3)
+		return dlssg::create_swap_chain(factory, queue, hwnd, desc, fullscreen, out, true);
 	FfxSwapchain swap = nullptr;
 	const FfxErrorCode e = ffxCreateFrameinterpolationSwapchainForHwndDX12(hwnd, desc, fullscreen, queue, factory, swap);
 	IDXGISwapChain4* swap4 = swap ? ffxGetDX12SwapchainPtr(swap) : nullptr;
@@ -251,12 +255,13 @@ bool create_swap_chain(IDXGIFactory* factory, ID3D12CommandQueue* queue, HWND hw
 FrameParams g_pending = {};
 bool g_pending_ready = false;
 
-bool active() { return s_swap != nullptr || xefg::active(); }
-bool latency_managed() { return xefg::active(); }
-void frame_begin() { xefg::frame_begin(); }
-void render_begin() { xefg::render_begin(); }
-void after_present() { xefg::after_present(); }
-void release() { xefg::release(); }
+bool active() { return s_swap != nullptr || xefg::active() || dlssg::active(); }
+// XeSS (XeLL) and DLSS (Reflex) pace the frame start themselves
+bool latency_managed() { return xefg::active() || dlssg::reflex_active(); }
+void frame_begin() { xefg::frame_begin(); dlssg::frame_begin(); }
+void render_begin() { xefg::render_begin(); dlssg::render_begin(); }
+void after_present() { xefg::after_present(); dlssg::after_present(); }
+void release() { xefg::release(); dlssg::release(); }
 
 // The presented image's format: the swap chain's (HDR output converts the SDR frame into it)
 static DXGI_FORMAT present_format()
@@ -297,6 +302,11 @@ void frame(const FrameParams& p)
 	if (xefg::active())
 	{
 		xefg::frame(p);
+		return;
+	}
+	if (dlssg::active())
+	{
+		dlssg::frame(p);
 		return;
 	}
 	if (!s_swap || !p.depth || !p.motion || !p.hudless)
@@ -370,6 +380,7 @@ void skip_frame()
 {
 	// A Present without frame() before it (menus, loading, the upscaler off): nothing to interpolate from
 	xefg::before_present();
+	dlssg::before_present();
 	if (!s_swap)
 		return;
 	if (!s_had_inputs && s_configured_on)
@@ -384,6 +395,7 @@ void skip_frame()
 void shutdown()
 {
 	xefg::shutdown();
+	dlssg::shutdown();
 	if (!s_swap)
 		return;
 	HW.pContext->Synchronize();

@@ -78,9 +78,19 @@ float3 fog_sky_mean()
 	return sum / 17.0f;
 }
 
+// one colour for the frame, computed once per group (thread 0) instead of in each of the 57 600 columns
+groupshared float3 gs_fog_sky;
+groupshared float3 gs_sky_ambient;
+
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID)
+void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex)
 {
+	if (gi == 0u)
+	{
+		gs_fog_sky = fog_sky_mean();
+		gs_sky_ambient = 0.5f * (rt_sky_irradiance(float3(0, 1, 0)) + rt_sky_irradiance(float3(0, -1, 0)));
+	}
+	GroupMemoryBarrierWithGroupSync();
 	if (id.x >= kVolX || id.y >= kVolY)
 		return;
 
@@ -99,11 +109,11 @@ void main(uint3 id : SV_DispatchThreadID)
 	const float3 hue = fog_lin / max(dot(fog_lin, float3(0.2126f, 0.7152f, 0.0722f)), 1e-3f);
 	const float3 tint = lerp(1.0f, min(hue, 4.0f), saturate(g_tint)) * g_bright;
 	float3 amb = 0.0f;
-	const float3 sky_ambient=0.5f*(rt_sky_irradiance(float3(0,1,0))+rt_sky_irradiance(float3(0,-1,0)));
+	const float3 sky_ambient = gs_sky_ambient;
 	// RTX: the medium's sky light is the visible sky in this direction (Atmospherics); the probes give only how much
 	// of it reaches the point (occlusion under roofs and crowns), not its brightness: the ambient cubemap they are lit
 	// by is far brighter than the visible sky, which painted fully fogged distance brighter than the sky behind it
-	const float3 fog_sky = fog_sky_mean();
+	const float3 fog_sky = gs_fog_sky;
 	const float sky_ambient_lum = max(dot(sky_ambient, float3(0.2126f, 0.7152f, 0.0722f)), 1e-5f);
 
 	Texture2D<float> vis_tex = ResourceDescriptorHeap[g_vis_srv];

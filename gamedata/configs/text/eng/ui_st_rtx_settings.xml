@@ -15,6 +15,12 @@
 	<string id="ui_mcm_rtx_rt_enable_desc">
 		<text>Turns ray tracing (DXR 1.1) on. Off: the usual GAMMA raster. Stays off on GPUs without DXR 1.1.\nDefault: on. Console command: rt_enable</text>
 	</string>
+	<string id="ui_mcm_rtx_rt_rr">
+		<text>DLSS Ray Reconstruction</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_rr_desc">
+		<text>With DLSS as the upscaler, NVIDIA's network removes the ray noise instead of separate denoisers: sharper contacts and shadows, less smearing in motion. NVIDIA RTX only, needs nvngx_dlssd.dll next to the exe. Applies after a video restart.\nDefault: on. Console command: rt_rr</text>
+	</string>
 	<string id="ui_mcm_menu_rtx_shadows">
 		<text>Shadows</text>
 	</string>
@@ -202,7 +208,7 @@
 		<text>AO rays per pixel</text>
 	</string>
 	<string id="ui_mcm_rtx_rt_ao_rays_desc">
-		<text>More rays: less noise, more cost.\nDefault: 2. Console command: rt_ao_rays</text>
+		<text>More rays: less noise, more cost.\nDefault: 1. Console command: rt_ao_rays</text>
 	</string>
 	<string id="ui_mcm_rtx_rt_ao_radius">
 		<text>AO radius</text>

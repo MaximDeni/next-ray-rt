@@ -132,6 +132,8 @@ cbuffer EnvCB : register(b1)
 	uint g_gi_lights_base;
 	uint g_gi_lights_count;
 	float g_gi_lights_scale;
+	uint g_rr_flags; // RTX: bit 0: DLSS Ray Reconstruction (white-noise sampling)
+	uint g_prim_hits_srv; // RTX: the frame's shared primary hits (rt_primary_hits.hlsl), 0xFFFFFFFF: trace
 };
 
 // RTX: a point or spot light as accum_base.ps (Atmospherics) lights a surface
@@ -743,6 +745,16 @@ uint rt_pcg(uint v)
 	return (word >> 22u) ^ word;
 }
 
+// RTX: DLSS Ray Reconstruction needs independent samples (Integration Guide 3.5: no screen-space dithering, no pattern
+// shared across the screen). The passes' 8x8 Bayer strata were hidden by their own filters; RR kept them as diagonal
+// streaks on the moving weapon. Under RR: white noise from a PCG hash of pixel, frame and pass.
+bool rt_rr_white() { return (g_rr_flags & 1u) != 0u; }
+float2 rt_white2(uint2 pix, uint frame, uint salt)
+{
+	const uint h = rt_pcg(pix.x ^ rt_pcg(pix.y ^ rt_pcg(frame * 0x9E3779B9u ^ salt)));
+	return float2(h >> 8u, rt_pcg(h) >> 8u) * (1.0f / 16777216.0f);
+}
+
 // At most kFoliagePasses leaves per ray let it through; the next one stops it. That bounds the any-hit work of a ray
 // through a crown (unbounded, a high rt_foliage_trans_k cost ~7 ms and made the frame time jump) and keeps dense
 // crown cores dark, while the thin edges and single layers pass light.
@@ -1146,3 +1158,51 @@ float rt_refl_cone_width(float4x4 inv_view_proj, float3 cam_pos, float2 ndc, flo
 }
 
 #endif
+
+// RTX: the pixel's primary hit (camera ray, grass excluded, alpha tested), from the frame's shared buffer
+// (rt_primary_hits.hlsl) when it was written, else traced here. True on a hit; ng is the geometric normal (-dir when
+// geom_ok is false). The caller applies its own tolerance against the G-buffer depth.
+bool rt_primary_hit(RaytracingAccelerationStructure scene, uint mask, uint2 px, float3 origin, float3 dir, float tmax,
+                    out float t, out float3 ng, out bool geom_ok, out bool two_sided)
+{
+	t = 0.0f;
+	ng = -dir;
+	geom_ok = false;
+	two_sided = false;
+	if (g_prim_hits_srv != 0xFFFFFFFFu)
+	{
+		Texture2D<uint4> tex = ResourceDescriptorHeap[g_prim_hits_srv];
+		const uint4 v = tex[px];
+		if ((v.z & 1u) == 0u)
+			return false;
+		t = asfloat(v.x);
+		geom_ok = (v.z & 2u) != 0u;
+		two_sided = (v.z & 4u) != 0u;
+		if (geom_ok)
+			ng = normalize(rt_oct_decode(float2(float(v.y & 0xFFFFu), float(v.y >> 16)) * (2.0f / 65535.0f) - 1.0f));
+		return true;
+	}
+	RayDesc r;
+	r.Origin = origin;
+	r.Direction = dir;
+	r.TMin = 0.05f;
+	r.TMax = tmax;
+	RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> p;
+	p.TraceRayInline(scene, RAY_FLAG_NONE, mask, r);
+	while (p.Proceed())
+		if (rt_alpha_pass(p.CandidateInstanceID(), p.CandidateGeometryIndex(), p.CandidatePrimitiveIndex(), p.CandidateTriangleBarycentrics()))
+			p.CommitNonOpaqueTriangleHit();
+	if (p.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+		return false;
+	t = p.CommittedRayT();
+	uint hf = 0u;
+	float3 n;
+	if (rt_hit_geom_normal(p.CommittedInstanceID(), p.CommittedGeometryIndex(), p.CommittedPrimitiveIndex(),
+	                       p.CommittedObjectToWorld3x4(), dir, n, hf))
+	{
+		ng = n;
+		geom_ok = true;
+		two_sided = (hf & kGeomTwoSided) != 0u;
+	}
+	return true;
+}

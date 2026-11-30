@@ -22,6 +22,7 @@ public:
 	void ReleaseFeature() override;
 
 	bool Evaluate(const UpscalerEvalParams& p) override;
+	bool IsRayReconstruction() const { return m_rr; }
 
 private:
 	void ReleaseNGX();
@@ -32,6 +33,7 @@ private:
 	void* m_params = nullptr; // NVSDK_NGX_Parameter*
 	void* m_handle = nullptr; // NVSDK_NGX_Handle*
 	u32 m_eval_failures = 0;
+	bool m_rr = false; // the feature is DLSS Ray Reconstruction (rt_rr), not DLSS SR
 	std::atomic<bool> m_eval_failed{ false }; // D3D12: the last evaluation failed where it was recorded
 };
 

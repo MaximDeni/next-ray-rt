@@ -299,7 +299,13 @@ void CRender::Render()
 			static bool sss_rendered, sss_extended_rendered;
 
 			// SSS Shadows
-			if (ps_ssfx_sss_quality.z > 0)
+#ifdef USE_DX12
+			const bool rt_sun_sss = rtx::sun_will_run(); // RT shadows replace the SSFX screen space shadows
+			const bool rt_lights_sss = rtx::lights_will_run();
+#else
+			const bool rt_sun_sss = false, rt_lights_sss = false;
+#endif
+			if (ps_ssfx_sss_quality.z > 0 && !rt_sun_sss)
 			{
 				PIX_EVENT(SSFX_SSS_SHADOWS);
 				Target->phase_ssfx_sss();
@@ -315,7 +321,7 @@ void CRender::Render()
 				}
 			}
 
-			if (ps_ssfx_sss_quality.w > 0)
+			if (ps_ssfx_sss_quality.w > 0 && !rt_lights_sss)
 			{
 				// Extra lights
 				PIX_EVENT(SSFX_SSS_EXTRA_LIGHTS);
@@ -336,9 +342,12 @@ void CRender::Render()
 
 #ifdef USE_DX12
 	// RTX: build the medium even at night, before either sun or local-light accumulation.
-	if (bSUN) rtx::sun_shadows(Target);
-	rtx::sun_volume(Target);
-	rtx::fog_volume(Target);
+	// each RT pass has a GPU scope of its own (stat_gpu_passes)
+	{ PIX_EVENT(rtx_scene_update); rtx::scene_update(Target); }
+	{ PIX_EVENT(rtx_primary_hits); rtx::primary_hits(Target); }
+	if (bSUN) { PIX_EVENT(rtx_sun_shadows); rtx::sun_shadows(Target); }
+	{ PIX_EVENT(rtx_sun_volume); rtx::sun_volume(Target); }
+	{ PIX_EVENT(rtx_fog_volume); rtx::fog_volume(Target); }
 #endif
 	// Directional light - fucking sun
 	if (bSUN) //bSUN && Device.dwFrame & 1 --Delayed sun update. Worth to check it in future

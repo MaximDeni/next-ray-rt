@@ -112,6 +112,7 @@ public:
 	};
 	u16 rtx_render_mode() const { return RenderMode; }
 	u32 rtx_single_bone() const { return RMS_boneid; }
+	CKinematics* rtx_parent() const { return Parent; } // RTX: the HUD models reach the RT scene leaf by leaf
 	u32 rtx_bone_count() const { return RMS_bonecount; }
 
 	//--DSR-- SilencerOverheat_start

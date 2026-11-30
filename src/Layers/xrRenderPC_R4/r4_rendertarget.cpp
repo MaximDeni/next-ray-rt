@@ -400,6 +400,14 @@ CRenderTarget::CRenderTarget()
 		{
 			m_upscale_enabled = true;
 			m_upscale_jitter_phases = CUpscaler::GetJitterPhaseCount(m_upscale_render_w, m_upscale_output_w);
+#ifdef USE_DX12
+			// RTX: DLSS Ray Reconstruction wants at least 32 jitter positions (DLSS-RR Integration Guide 3.6)
+			{
+				extern bool g_rtx_rr_live;
+				if (g_rtx_rr_live)
+					m_upscale_jitter_phases = _max(m_upscale_jitter_phases, 32u);
+			}
+#endif
 			Device.dwRenderWidth = m_upscale_render_w;
 			Device.dwRenderHeight = m_upscale_render_h;
 		}

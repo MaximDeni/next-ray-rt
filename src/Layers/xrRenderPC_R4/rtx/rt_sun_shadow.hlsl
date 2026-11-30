@@ -67,6 +67,8 @@ float2 hash22(uint2 p)
 // Spatio-temporal blue-noise-like 2D sample in [0, 1)^2
 float2 stbn_sample(uint2 pix, uint frame)
 {
+	if (rt_rr_white())
+		return rt_white2(pix, frame, 0x5Eu);
 	const uint rank = bayer8(pix & 7u);
 	// Van der Corput base-2 + base-3 on Bayer rank -> well-distributed 2D strata per 8x8 tile
 	const float u0 = float(reversebits(rank) >> 26) * (1.0 / 64.0);
@@ -104,10 +106,20 @@ void main(uint3 id : SV_DispatchThreadID)
 	const float4 gb = g_position[id.xy];
 	const float depth = gb.z;
 	const bool receiver_foliage = abs(rt_unpack_mtl(gb.w) - 1.161290f) < 0.02f; // RTX: GAMMA flora slot
+	// RTX: HUD hands and weapon are not in the TLAS and their depth is in the HUD projection: the world position
+	// rebuilt from it is a phantom point in front of the eye, whose shadow slid over the hand with every sway of the idle
+	// animation (and boiled under the jittered soft ray). Like the lamp shadows (rt_light_shadow.hlsl) they take the
+	// eye's visibility of the sun: one straight ray from the camera.
+	const float mtl_rx = rt_unpack_mtl(gb.w);
+	const bool is_hud = abs(mtl_rx - 1.333333) > 0.020 && !receiver_foliage && mtl_rx > 1.180;
 	const bool soft = g_tan_half > 0.0;
 	const uint nrd_viewz_uav = asuint(g_view[0][3]);
 	const uint nrd_norm_uav = asuint(g_view[1][3]);
-	const uint nrd_mode = asuint(g_view[2][3]);
+	const uint nrd_mode = asuint(g_view[2][3]) & 0xFFFFu;
+	// RTX: kMaskHud (0x10) in g_mask: the HUD models are in the TLAS for the HUD pixels' own shadows only
+	const uint wmask = g_mask & ~0x10u;
+	const uint hud_mask = g_mask & 0x10u;
+	const float hud_scale = float(asuint(g_view[2][3]) >> 16) * (1.0 / 16384.0);
 	const bool sigma = soft && (nrd_mode != 0u);
 
 	if (!(depth > 0.01) || depth > g_max_dist)
@@ -149,31 +161,21 @@ void main(uint3 id : SV_DispatchThreadID)
 	bool has_geom = false;
 	bool two_sided = false;
 	float3 origin = world + n_gb * (g_bias + depth * g_bias_scale);
+	if (!is_hud)
 	{
-		RayDesc primary;
-		primary.Origin = g_cam_pos;
-		primary.Direction = dir;
-		primary.TMin = 0.05;
-		primary.TMax = depth / cos_view * 1.1 + 0.5;
-		RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> p;
-		p.TraceRayInline(g_scene, RAY_FLAG_NONE, g_mask & ~8u, primary);
-		while (p.Proceed())
-			if (rt_alpha_pass(p.CandidateInstanceID(), p.CandidateGeometryIndex(), p.CandidatePrimitiveIndex(), p.CandidateTriangleBarycentrics()))
-				p.CommitNonOpaqueTriangleHit();
-		if (p.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+		float t;
+		float3 ng;
+		bool geom_ok, two;
+		if (rt_primary_hit(g_scene, wmask & ~8u, id.xy, g_cam_pos, dir, depth / cos_view * 1.1 + 0.5, t, ng, geom_ok, two))
 		{
-			const float t = p.CommittedRayT();
 			if (abs(t * cos_view - depth) <= max(0.1, depth * 0.05))
 			{
 				const float pull = 0.01 + t * 0.0005;
-				uint hit_flags = 0u;
-				float3 ng;
-				if (rt_hit_geom_normal(p.CommittedInstanceID(), p.CommittedGeometryIndex(), p.CommittedPrimitiveIndex(),
-				                       p.CommittedObjectToWorld3x4(), dir, ng, hit_flags))
+				if (geom_ok)
 				{
 					n_geom = ng;
 					has_geom = true;
-					two_sided = (hit_flags & kGeomTwoSided) != 0u;
+					two_sided = two;
 				}
 				float3 push_n = n_geom;
 				if (two_sided && dot(push_n, g_sun_dir) < 0.0)
@@ -193,6 +195,11 @@ void main(uint3 id : SV_DispatchThreadID)
 		if (!has_geom)
 			origin = world + n_sun * (g_bias + depth * g_bias_scale);
 	}
+	if (is_hud)
+	{
+		origin = g_cam_pos;
+		n_sun = g_sun_dir;
+	}
 
 	if (sigma)
 	{
@@ -210,7 +217,7 @@ void main(uint3 id : SV_DispatchThreadID)
 	}
 
 	float3 sdir = g_sun_dir;
-	if (soft)
+	if (soft && !is_hud)
 	{
 		const float2 u = stbn_sample(id.xy, g_frame);
 		const float rad = sqrt(u.x) * g_tan_half;
@@ -228,28 +235,53 @@ void main(uint3 id : SV_DispatchThreadID)
 	RayDesc ray;
 	ray.Origin = origin;
 	ray.Direction = sdir;
-	ray.TMin = 0.0;
+	ray.TMin = is_hud ? 0.05 : 0.0;
 	ray.TMax = g_sun_dist;
+
+	// RTX: the hand or weapon shadowing itself. The world part comes from the eye (above), the HUD part from the
+	// pixel's own point on the HUD model: its position through the HUD projection (NDC * hud_scale is the same view ray
+	// in the world projection), the ray sees only kMaskHud
+	float hud_t = -1.0;
+	if (is_hud && hud_mask != 0u && hud_scale > 0.0 && dot(n_gb, g_sun_dir) > 0.0)
+	{
+		const float4 fh = mul(float4(ndc * hud_scale, 1, 1), g_inv_view_proj);
+		const float3 dir_h = normalize(fh.xyz / fh.w - g_cam_pos);
+		const float3 p_h = g_cam_pos + dir_h * (depth / max(dot(dir_h, g_cam_dir), 1e-4));
+		RayDesc hr;
+		hr.Origin = p_h + n_gb * (0.004 + depth * 0.004);
+		hr.Direction = g_sun_dir;
+		hr.TMin = 0.0;
+		hr.TMax = 4.0;
+		RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> hq;
+		hq.TraceRayInline(g_scene, RAY_FLAG_NONE, hud_mask, hr);
+		while (hq.Proceed())
+			if (rt_alpha_pass(hq.CandidateInstanceID(), hq.CandidateGeometryIndex(), hq.CandidatePrimitiveIndex(), hq.CandidateTriangleBarycentrics()))
+				hq.CommitNonOpaqueTriangleHit();
+		if (hq.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+			hud_t = max(hq.CommittedRayT(), 0.01);
+	}
 
 	if (!soft)
 	{
 		// Hard mode: first counted hit ends the search immediately
 		RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-		q.TraceRayInline(g_scene, RAY_FLAG_NONE, g_mask, ray);
+		q.TraceRayInline(g_scene, RAY_FLAG_NONE, wmask, ray);
 		while (q.Proceed())
 			if (rt_shadow_blocks(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), fseed, fpass, receiver_foliage))
 				q.CommitNonOpaqueTriangleHit();
-		g_out[id.xy] = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
+		g_out[id.xy] = (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT || hud_t > 0.0) ? 0.0 : 1.0;
 	}
 	else if (sigma)
 	{
 		// Soft mode (NRD SIGMA): closest hit gives distanceToOccluder for SIGMA_FrontEnd_PackPenumbra
 		RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-		q.TraceRayInline(g_scene, RAY_FLAG_NONE, g_mask, ray);
+		q.TraceRayInline(g_scene, RAY_FLAG_NONE, wmask, ray);
 		while (q.Proceed())
 			if (rt_shadow_blocks(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), fseed, fpass, receiver_foliage))
 				q.CommitNonOpaqueTriangleHit();
-		const float dist_to_occ = (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) ? max(q.CommittedRayT(), 0.01) : NRD_FP16_MAX;
+		float dist_to_occ = (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) ? max(q.CommittedRayT(), 0.01) : NRD_FP16_MAX;
+		if (hud_t > 0.0)
+			dist_to_occ = min(dist_to_occ, hud_t);
 		RWTexture2D<float> out_pen = ResourceDescriptorHeap[g_raw_uav];
 		out_pen[id.xy] = SIGMA_FrontEnd_PackPenumbra(dist_to_occ, g_tan_half);
 	}
@@ -257,12 +289,15 @@ void main(uint3 id : SV_DispatchThreadID)
 	{
 		// Soft mode (legacy): closest hit gives physical blocker distance for custom temporal+spatial passes
 		RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-		q.TraceRayInline(g_scene, RAY_FLAG_NONE, g_mask, ray);
+		q.TraceRayInline(g_scene, RAY_FLAG_NONE, wmask, ray);
 		while (q.Proceed())
 			if (rt_shadow_blocks(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), fseed, fpass, receiver_foliage))
 				q.CommitNonOpaqueTriangleHit();
 		const bool hit = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+		float occ_t = hit ? max(q.CommittedRayT(), 0.01) : -1.0;
+		if (hud_t > 0.0)
+			occ_t = (occ_t > 0.0) ? min(occ_t, hud_t) : hud_t;
 		RWTexture2D<float2> out_raw = ResourceDescriptorHeap[g_raw_uav];
-		out_raw[id.xy] = float2(hit ? 0.0 : 1.0, hit ? max(q.CommittedRayT(), 0.01) : -1.0);
+		out_raw[id.xy] = float2((hit || hud_t > 0.0) ? 0.0 : 1.0, occ_t);
 	}
 }

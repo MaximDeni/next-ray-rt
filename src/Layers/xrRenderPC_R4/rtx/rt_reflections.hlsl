@@ -73,6 +73,8 @@ float3 sample_ggx_refl(float3 v_dir, float3 n_gb, float rough, uint2 pix, uint f
 	const float alpha = max(r_lobe * r_lobe, 1e-5f);
 	const uint idx = (bayer8(pix) + (frame_idx * 17u)) & 255u;
 	float2 u = frac(r2_seq(idx) + float2(float(frame_idx & 63u) * 0.61803398875f, float((frame_idx >> 2) & 63u) * 0.38196601125f));
+	if (rt_rr_white())
+		u = rt_white2(pix, frame_idx, 0x7Fu);
 	u.y *= 0.82f;
 
 	float3 t, b;

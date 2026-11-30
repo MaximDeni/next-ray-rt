@@ -42,6 +42,12 @@ struct UpscalerEvalParams
 	float camera_far;
 	float camera_fov_y; // radians
 	float sharpness;    // 0 = off
+	// DLSS Ray Reconstruction (RT): guide buffers at render resolution, null when not available this frame
+	ID3DResource* rr_diffuse;  // diffuse albedo (linear)
+	ID3DResource* rr_specular; // specular albedo
+	ID3DResource* rr_normals;  // world normal, w linear roughness
+	float world_to_view[16];   // row major, row vectors (X-Ray)
+	float view_to_clip[16];
 };
 
 class CUpscaler

@@ -15,6 +15,12 @@
 	<string id="ui_mcm_rtx_rt_enable_desc">
 		<text>Включает трассировку лучей (DXR 1.1). Выключено — обычный растр GAMMA. На видеокартах без DXR 1.1 не включается.\nПо умолчанию: вкл.. Команда консоли: rt_enable</text>
 	</string>
+	<string id="ui_mcm_rtx_rt_rr">
+		<text>DLSS Ray Reconstruction</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_rr_desc">
+		<text>Когда апскейлер — DLSS, шум лучей убирает нейросеть NVIDIA вместо отдельных шумодавов: чётче контакты и тени, меньше шлейфа в движении. Только NVIDIA RTX, нужен nvngx_dlssd.dll рядом с exe. Применяется после перезапуска видео.\nПо умолчанию: вкл.. Команда консоли: rt_rr</text>
+	</string>
 	<string id="ui_mcm_menu_rtx_shadows">
 		<text>Тени</text>
 	</string>
@@ -202,7 +208,7 @@
 		<text>Лучей AO на пиксель</text>
 	</string>
 	<string id="ui_mcm_rtx_rt_ao_rays_desc">
-		<text>Больше лучей — меньше шума, но дороже.\nПо умолчанию: 2. Команда консоли: rt_ao_rays</text>
+		<text>Больше лучей — меньше шума, но дороже.\nПо умолчанию: 1. Команда консоли: rt_ao_rays</text>
 	</string>
 	<string id="ui_mcm_rtx_rt_ao_radius">
 		<text>Радиус AO</text>

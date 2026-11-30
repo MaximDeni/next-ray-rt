@@ -80,7 +80,10 @@ void CRenderTarget::phase_combine()
 	PIX_EVENT(phase_combine);
     PROF_EVENT("phase_combine");
 	
-	bool ssfx_PrevPos_Requiered = false;
+	// RTX: SSFX screen space shadows (ssfx_sss / ssfx_sss_ext, run before combine) reject their history by
+	// s_prev_pos too. The copy used to ride only on SSFX AO / IL / SSR; with all three replaced by RT nobody refreshed
+	// it, the stale depth broke the disocclusion test and lamp/fire shadows flickered on moving grass and the HUD.
+	bool ssfx_PrevPos_Requiered = RImplementation.o.ssfx_sss && !Device.m_SecondViewport.IsSVPFrame();
 
 	//	TODO: DX10: Remove half poxel offset
 	bool _menu_pp = g_pGamePersistent ? g_pGamePersistent->OnRenderPPUI_query() : false;
@@ -150,10 +153,10 @@ void CRenderTarget::phase_combine()
 	}
 	if (!Device.m_SecondViewport.IsSVPFrame())
 	{
-		PIX_EVENT(RTX_AO);
-		rtx::ao(this);
-		PIX_EVENT(RTX_GIP);
-		rtx::gip(this);
+		// separate scopes (they used to nest, so RTX_AO included the passes after it)
+		{ PIX_EVENT(RTX_AO); rtx::ao(this); }
+		{ PIX_EVENT(RTX_GIP); rtx::gip(this); }
+		{ PIX_EVENT(RTX_RR_GUIDES); rtx::rr_guides(this); }
 	}
 #endif
 
@@ -851,7 +854,7 @@ void CRenderTarget::phase_combine()
 	// Variable rate shading: the next frame's shading rates from this frame (r4_vrs)
 	vrs::build(this);
 	// RTX: ray traced passes on rt_Color (r4_rtx)
-	rtx::frame(this);
+	{ PIX_EVENT(rtx_frame); rtx::frame(this); }
 #endif
 
 	// Upscaler (DLSS / FSR): upscale rt_Color to output resolution, everything after this runs at output resolution

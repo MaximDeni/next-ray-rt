@@ -374,6 +374,7 @@ float GetMonitorRefresh()
 }
 
 extern int ps_framelimiter;
+bool g_framelimit_external = false; // the renderer passes r__framelimit to NVIDIA Reflex's limiter
 extern int ps_frame_time_smoothing; // xr_ioc_cmd.cpp
 extern u32 g_screenmode;
 
@@ -581,7 +582,7 @@ void CRenderDevice::on_idle()
 	secondary_tasks.run(&XRay::Engine::GameThread);
 	
 #ifdef ECO_RENDER // ECO_RENDER START
-	if (Device.Paused() || IsMainMenuActive() || ps_framelimiter)
+	if (Device.Paused() || IsMainMenuActive() || (ps_framelimiter && !g_framelimit_external))
 	{
 		PROF_EVENT("Eco Render");
 

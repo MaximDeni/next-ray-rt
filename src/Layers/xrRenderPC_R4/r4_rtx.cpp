@@ -22,11 +22,17 @@ extern Fvector4 ps_ssfx_fog; // SSS height fog (height, density, sun colour)
 #include <D3DCompiler.h>
 
 int ps_rtx_enable = 1; // on by default; off on GPUs without DXR 1.1 (checked at init)
+int ps_rtx_rr = 1; // RTX: DLSS Ray Reconstruction in place of DLSS SR when DLSS is the upscaler (vid_restart)
+int ps_rtx_primary_shared = 1; // RTX: sun shadows, RTAO and the GI gather read one shared primary hit per pixel
+int ps_rtx_wind_rebuild = 60; // RTX: frames between full rebuilds of a wind-deformed tree BLAS (refits in between)
+int ps_rtx_rr_full = 1; // RTX: under DLSS RR GI/AO/reflections are traced at the render resolution, always: RR needs an independent sample per pixel (DLSS-RR Integration Guide 3.5; half resolution stretched onto 2x2 pixels is correlated noise, pre-denoised it washed the frame out). 0 = debug only, not in the menu
+bool g_rtx_rr_live = false; // the DLSS RR feature exists: RT passes hand it raw signals (r4_dlss)
 int ps_rtx_debug_view = 0;
 int ps_rtx_trees = 1;
 int ps_rtx_dyn = 1;
 float ps_rtx_dyn_radius = 80.f;
 int ps_rtx_skin = 1;
+int ps_rtx_hud_shadows = 1; // hands and weapon in the RT scene for their own shadows (HUD pixels only)
 float ps_rtx_skin_radius = 40.f;
 int ps_rtx_skin_max = 16;
 int ps_rtx_grass = 1;
@@ -99,7 +105,7 @@ float ps_rtx_refl_water_distort = 1.0f; // how far the waves offset the reflecti
 float ps_rtx_refl_water_soft = 0.5f; // 0 sharp traced reflection .. 1 SSS look (blur by its perlin, its vibrance)
 int ps_rtx_ao = 1; // ray traced ambient occlusion (replaces phase_ssfx_ao)
 int ps_rtx_ao_half = 0; // full res for grass detail. half-res trace + bilateral upsample (1) or full-res (0)
-int ps_rtx_ao_rays = 2; // 2 rays. cosine-weighted hemisphere rays per pixel
+int ps_rtx_ao_rays = 1; // cosine-weighted hemisphere rays per pixel
 float ps_rtx_ao_radius = 1.25f; // AO ray length (m)
 float ps_rtx_ao_intensity = 2.0f; // stronger. AO contrast exponent
 int ps_rtx_fog_debug = 0; // RTX: 1 T, 2 S, 3 locals, 4 visibility, 5 history, 6 light-path T, 20 GPU tests
@@ -109,7 +115,7 @@ float ps_rtx_fog_torch = 0.25f; // RTX: direct player-light scattering only, nev
 int ps_rtx_fog_denoiser = 0; // RTX: legacy surface-atlas experiment, diagnostic bypass only
 int ps_rtx_fog_lights = 1; // RTX: local lights replace raster volumetric cones
 float ps_rtx_fog_density = 0.1f; // RTX: multiplier of the medium's optical depth (1: the weather's visibility)
-float ps_rtx_fog_lights_gain = 0.32f; // ~1/pi undoes the E = pi*C injection for lamps only, back to the earlier lamp brightness in fog; sun/moon keep pi
+float ps_rtx_fog_lights_gain = 0.32f; // ~1/pi undoes the E = pi*C injection for lamps only, back to the brightness of the version the user liked; sun/moon keep pi
 int ps_rtx_fog = 1; // the SSS fog's colour lit through the ray traced sun visibility grid (amount stays the weather's)
 float ps_rtx_fog_sun = 0.3f; // strength of the sunlight scattered in the fog
 float ps_rtx_fog_tint = 0.5f; // share of the weather fog colour's hue in the fog's light
@@ -146,6 +152,14 @@ namespace rtx
 {
 namespace
 {
+	// RTX: DLSS Ray Reconstruction denoises the lit image: the RT passes skip their own denoisers (temporal history
+	// reset every frame, no spatial filter, no NRD) and trace at the render resolution (independent samples per pixel)
+	bool rr_raw() { return g_rtx_rr_live && !Device.m_SecondViewport.IsSVPFrame(); }
+	bool rr_full() { return rr_raw() && ps_rtx_rr_full != 0; }
+	// RTX: the frame's shared primary hits (rt_primary_hits.hlsl): heap index for the env constants, valid this frame only
+	u32 s_ph_srv = 0xFFFFFFFFu;
+	u32 s_ph_frame = 0;
+
 	template <class T> void safe_release(T*& p)
 	{
 		if (p)
@@ -159,6 +173,16 @@ namespace
 	const UINT kMaskTrees = 0x02;
 	const UINT kMaskDyn = 0x04;
 	const UINT kMaskGrass = 0x08;
+	const UINT kMaskHud = 0x10; // hands and weapon, only for the shadow rays of HUD pixels
+	// RTX: the HUD graph of this frame (hands, weapon, attachments), taken as it's drawn (the graph is cleared then)
+	struct HudItem
+	{
+		dxRender_Visual* V;
+		Fmatrix xform;
+	};
+	std::vector<HudItem> s_hud_items;
+	u32 s_hud_frame = u32(-1);
+	u32 s_hud_tlas_frame = u32(-1); // the frame whose TLAS holds HUD instances (kMaskHud)
 	const UINT kGeomDynBit = 0x800000u;
 	const UINT kInstanceDyn = 0xFFFFFEu;
 	const UINT kInstanceNoMat = 0xFFFFFFu;
@@ -637,7 +661,9 @@ namespace
 		u32 gi_lights_base;
 		u32 gi_lights_count;
 		float gi_lights_scale;
-		u32 cb_align_pad[9];
+		u32 rr_flags; // RTX: bit 0: DLSS Ray Reconstruction, white-noise sampling (rt_rr_white)
+		u32 prim_hits_srv; // RTX: shared primary hits of this frame, 0xFFFFFFFF: each pass traces its own
+		u32 cb_align_pad[7];
 	};
 	static_assert(sizeof(EnvConstants) == 256, "EnvConstants must be 256 bytes for root CBV");
 
@@ -884,6 +910,7 @@ namespace
 		u64 update_scratch = 0;
 		u32 refit_count = 0;
 		bool blas_built = false;
+		bool built_updatable = false; // RTX: built with ALLOW_UPDATE (refits allowed); rt_wind_rebuild 0 builds without
 		u64 last_gen = 0;
 
 		void release_resources()
@@ -3432,6 +3459,8 @@ namespace
 			ec.env_pad0[1] = ps_rtx_foliage_trans ? (1u << 30u) | quantize(ps_rtx_foliage_trans_tree) |
 			    (quantize(ps_rtx_foliage_trans_grass) << 10u) | (quantize(ps_rtx_foliage_trans_self) << 20u) : 0u;
 		}
+		ec.rr_flags = rr_raw() ? 1u : 0u;
+		ec.prim_hits_srv = (ps_rtx_primary_shared && s_ph_frame == Device.dwFrame && s_ph_frame != 0) ? s_ph_srv : 0xFFFFFFFFu;
 		ec.env_pad0[2] = u32(ps_rtx_fog_phase_g * 1024.f + 0.5f) |
 		    (u32(ps_rtx_fog_torch * 256.f + 0.5f) << 10u) | (u32(ps_rtx_fog_debug) << 19u) | (u32(ps_rtx_fog_fixes) << 24u);
 		ec.sun_max_dist = ps_rtx_sun_bias.z;
@@ -3569,6 +3598,7 @@ namespace
 		u32 new_blas = 0;
 		u32 skin_objects = 0;
 		u32 skin_meshes = 0;
+		u32 hud_instances = 0; // 
 		u32 skin_builds = 0;
 		u32 skin_refits = 0;
 		u32 wind_trees = 0;
@@ -3617,12 +3647,12 @@ namespace
 		                                  double(kGIAtlasCols) * kGIAtlasRows * 8 + double(kGIMaxBatchProbes) * kGIMaxRaysPerProbe * 16) /
 		                                 1048576.0)
 		                              : 0.0;
-		Msg("* RTX: dyn %u rigid / %u total (%u cached BLAS, %u new), skin %u objs / %u meshes (%u build, %u refit, %u cached), "
+		Msg("* RTX: dyn %u rigid / %u total (%u cached BLAS, %u new), skin %u objs / %u meshes (%u build, %u refit, %u cached), hud %u (rt_hud_shadows %d), "
 		    "wind %u trees (%u build, %u refit, %u cached, disp %.4f m @ H=%.1f m) / %u grass, "
 		    "grass %u/%u (%u behind), sun_resets %u, sun_denoiser %s (SIGMA %.3f ms GPU), %.2f ms CPU, skipped %u skinned / %u badfmt",
 		    s_dyn_stats.rigid_instances, s_dyn_stats.instances, s_dyn_stats.cached_blas, s_dyn_stats.new_blas,
 		    s_dyn_stats.skin_objects, s_dyn_stats.skin_meshes, s_dyn_stats.skin_builds, s_dyn_stats.skin_refits,
-		    u32(s_scene.skin_cache.size()),
+		    u32(s_scene.skin_cache.size()), s_dyn_stats.hud_instances, ps_rtx_hud_shadows,
 		    s_dyn_stats.wind_trees, s_dyn_stats.wind_builds, s_dyn_stats.wind_refits, u32(s_scene.tree_wind_cache.size()),
 		    s_dyn_stats.wind_probe_disp, s_dyn_stats.wind_probe_h, s_dyn_stats.wind_grass,
 		    s_dyn_stats.grass_instances, s_dyn_stats.grass_visible, s_dyn_stats.grass_behind,
@@ -3770,6 +3800,7 @@ namespace
 			ID3D12Resource* blas = nullptr;
 			std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geoms;
 			bool is_update = false;
+			u64 scratch = 0; // build or update scratch of this op
 		};
 		struct WindTreeDispatch
 		{
@@ -3785,6 +3816,7 @@ namespace
 			u64 build_scratch = 0;
 			u64 update_scratch = 0;
 			bool is_update = false;
+			bool updatable = true; // RTX: ALLOW_UPDATE in the build flags
 		};
 		std::vector<NewBlas> new_blas;
 		std::vector<SkinPosBarrier> skin_barriers;
@@ -3861,8 +3893,11 @@ namespace
 		s_bone_upload.clear();
 		auto batch = std::make_shared<DynBuild>();
 		u64 max_blas_scratch = 0;
+		u64 skin_blas_scratch_total = 0; // skin builds/refits packed side by side in the scratch (no barrier between them)
 		u32 n_skinned = 0, n_badfmt = 0, n_dyn_nomat = 0;
 		u32 n_skin_objs = 0, n_skin_meshes = 0, n_skin_builds = 0, n_skin_refits = 0;
+		u32 n_hud_inst = 0;
+		bool collecting_hud = false; // the visuals collected now are the HUD's (mask kMaskHud)
 		++s_scene.skin_gen;
 
 		auto add_read = [&](dx12::Resource* r, D3D12_RESOURCE_STATES st) {
@@ -3955,7 +3990,9 @@ namespace
 			D3D12_RAYTRACING_INSTANCE_DESC d = {};
 			write_instance_xform(d, xform);
 			d.InstanceID = kGeomDynBit | dg_idx;
-			d.InstanceMask = kMaskDyn;
+			d.InstanceMask = collecting_hud ? kMaskHud : kMaskDyn;
+			if (collecting_hud)
+				n_hud_inst++;
 			d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_NONE;
 			d.AccelerationStructure = blas->GetGPUVirtualAddress();
 			s_dyn_inst.push_back(d);
@@ -3976,6 +4013,7 @@ namespace
 			Fmatrix xform;
 			float dist_sq;
 			std::vector<SkinnedMeshPart> parts;
+			bool hud = false;
 		};
 		std::vector<SkinCandidate> skin_candidates;
 		std::vector<CKinematics*> seen_kinematics;
@@ -3985,7 +4023,8 @@ namespace
 
 		std::function<void(dxRender_Visual*, const Fmatrix&, float)> collect_visual =
 			[&](dxRender_Visual* V, const Fmatrix& xform, float dist_sq) {
-			if (!V || V->hud || V->flags.test(IRenderVisualFlags::eNoShadow))
+			// the HUD's own models carry the hud flag (and may be marked shadowless for the raster): taken while collecting_hud
+			if (!V || (!collecting_hud && (V->hud || V->flags.test(IRenderVisualFlags::eNoShadow))))
 				return;
 			switch (V->Type)
 			{
@@ -4022,11 +4061,12 @@ namespace
 				cand.K = K;
 				cand.xform = xform;
 				cand.dist_sq = dist_sq;
+				cand.hud = collecting_hud;
 
 				for (IRenderVisual* ch_base : K->children)
 				{
 					dxRender_Visual* ch = static_cast<dxRender_Visual*>(ch_base);
-					if (!ch || ch->hud || ch->flags.test(IRenderVisualFlags::eNoShadow))
+					if (!ch || (!collecting_hud && (ch->hud || ch->flags.test(IRenderVisualFlags::eNoShadow))))
 						continue;
 					CSkeletonX* sx = nullptr;
 					if (ch->Type == MT_SKELETON_GEOMDEF_ST)
@@ -4116,6 +4156,28 @@ namespace
 				const float dist_sq = ren->renderable.xform.c.distance_to_sqr(Device.vCameraPosition);
 				collect_visual(static_cast<dxRender_Visual*>(ren->renderable.visual), ren->renderable.xform, dist_sq);
 			}
+		}
+
+		// RTX: the HUD models of this frame, mask kMaskHud: only the shadow rays of HUD pixels see them. A skinned
+		// leaf brings in its whole skeleton (seen_kinematics keeps one per skeleton); rigid leaves come with their transform
+		if (ps_rtx_hud_shadows && s_hud_frame == Device.dwFrame && !Device.m_SecondViewport.IsSVPFrame())
+		{
+			collecting_hud = true;
+			for (const HudItem& h : s_hud_items)
+			{
+				dxRender_Visual* V = h.V;
+				if (V->Type == MT_SKELETON_GEOMDEF_ST || V->Type == MT_SKELETON_GEOMDEF_PM)
+				{
+					CSkeletonX* sx = (V->Type == MT_SKELETON_GEOMDEF_ST) ? static_cast<CSkeletonX*>(static_cast<CSkeletonX_ST*>(V))
+					                                                    : static_cast<CSkeletonX*>(static_cast<CSkeletonX_PM*>(V));
+					CKinematics* K = sx->rtx_parent();
+					if (K)
+						collect_visual(static_cast<dxRender_Visual*>(K), h.xform, 0.f);
+				}
+				else if (V->Type == MT_NORMAL || V->Type == MT_PROGRESSIVE)
+					collect_visual(V, h.xform, 0.f);
+			}
+			collecting_hud = false;
 		}
 
 		// Retire unused rigid dynamic BLAS entries well past the in-flight frame ring (safe without WaitIdle)
@@ -4312,7 +4374,11 @@ namespace
 				});
 				out_off_bytes += p.mesh->vCount * 12;
 			}
-			batch->skin_blas.push_back({ obj.blas, obj.geoms, is_update });
+			{
+				const u64 sc = is_update ? obj.update_scratch : obj.build_scratch;
+				batch->skin_blas.push_back({ obj.blas, obj.geoms, is_update, sc });
+				skin_blas_scratch_total += (sc + 255) & ~u64(255);
+			}
 
 			const u32 dyn_base_idx = u32(s_dyn_geoms.size());
 			u32 part_out_off = 0;
@@ -4337,7 +4403,9 @@ namespace
 			D3D12_RAYTRACING_INSTANCE_DESC d = {};
 			write_instance_xform(d, cand.xform);
 			d.InstanceID = obj.out_pos_srv_alloc ? (kGeomDynBit | dyn_base_idx) : kInstanceDyn;
-			d.InstanceMask = kMaskDyn;
+			d.InstanceMask = cand.hud ? kMaskHud : kMaskDyn;
+			if (cand.hud)
+				n_hud_inst++;
 			d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_NONE;
 			d.AccelerationStructure = obj.blas->GetGPUVirtualAddress();
 			s_dyn_inst.push_back(d);
@@ -4624,6 +4692,16 @@ namespace
 					in.pGeometryDescs = &obj.geom;
 					D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
 					d5->GetRaytracingAccelerationStructurePrebuildInfo(&in, &info);
+					{
+						// RTX: sized for both build flavours (rt_wind_rebuild 0 builds without ALLOW_UPDATE; the test
+						// hung the GPU with buffers sized for the updatable build only)
+						D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in2 = in;
+						in2.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+						D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info2 = {};
+						d5->GetRaytracingAccelerationStructurePrebuildInfo(&in2, &info2);
+						info.ResultDataMaxSizeInBytes = _max(info.ResultDataMaxSizeInBytes, info2.ResultDataMaxSizeInBytes);
+						info.ScratchDataSizeInBytes = _max(info.ScratchDataSizeInBytes, info2.ScratchDataSizeInBytes);
+					}
 					obj.blas = create_buffer(info.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
 					                         D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
 					                         D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
@@ -4636,10 +4714,14 @@ namespace
 					obj.update_scratch = info.UpdateScratchDataSizeInBytes;
 					obj.pos_state = D3D12_RESOURCE_STATE_COMMON;
 					obj.blas_built = false;
-					obj.refit_count = u32(ci) % 60;
+					obj.refit_count = u32(ci) % u32(_max(ps_rtx_wind_rebuild, 1));
 				}
 
-				const bool need_full_build = !obj.blas_built || (obj.last_gen + 1 != s_scene.wind_gen) || (obj.refit_count >= 60);
+				// RTX: rt_wind_rebuild 0: a full build every frame without ALLOW_UPDATE (a BVH built to be refit traces
+				// slower); a BLAS built that way cannot be refit, so the mode switch forces a build
+				const bool wind_updatable = ps_rtx_wind_rebuild != 0;
+				const bool need_full_build = !obj.blas_built || (obj.last_gen + 1 != s_scene.wind_gen) || !wind_updatable ||
+				                             !obj.built_updatable || (obj.refit_count >= u32(_max(ps_rtx_wind_rebuild, 1)));
 				const bool is_update = !need_full_build;
 				if (is_update)
 				{
@@ -4653,6 +4735,7 @@ namespace
 				{
 					obj.refit_count = 0;
 					obj.blas_built = true;
+					obj.built_updatable = wind_updatable;
 					n_wind_builds++;
 					const u64 s = (obj.build_scratch + 255) & ~u64(255);
 					max_blas_scratch = _max(max_blas_scratch, s);
@@ -4677,7 +4760,7 @@ namespace
 					tw.vb->Native()->GetGPUVirtualAddress(),
 					obj.out_pos->GetGPUVirtualAddress()
 				});
-				batch->wind_blas.push_back({ obj.blas, obj.geom, obj.build_scratch, obj.update_scratch, is_update });
+				batch->wind_blas.push_back({ obj.blas, obj.geom, obj.build_scratch, obj.update_scratch, is_update, wind_updatable });
 				u32 wind_inst_id = tw.base_geom_idx;
 				if (obj.out_pos_srv_alloc && tw.base_geom_idx < s_scene.base_geoms.size())
 				{
@@ -4733,7 +4816,9 @@ namespace
 		const u64 need_base_dyn = base_bytes + dyn_bytes;
 		const u64 need_total_inst = need_base_dyn + grass_bytes;
 		const u64 need_bones = u64(s_bone_upload.size()) * sizeof(float);
-		const u64 desired_wind_scratch = _min(wind_blas_scratch_total, u64(8 * 1024 * 1024));
+		// skin and wind BLAS ops share one packed scratch region (the skin builds ran one after another behind a
+		// UAV barrier each, 1.55 ms on 16 NPCs); capped, an overflow only adds a barrier and starts over
+		const u64 desired_wind_scratch = _min(wind_blas_scratch_total + skin_blas_scratch_total, u64(12 * 1024 * 1024));
 		const u64 need_scratch = _max(ti.ScratchDataSizeInBytes, _max(max_blas_scratch, desired_wind_scratch));
 		if (need_base_dyn > s_scene.instances_cap[slot])
 		{
@@ -5176,6 +5261,20 @@ namespace
 				bb.UAV.pResource = nb.result;
 				blas_barriers.push_back(bb);
 			}
+			// skin and wind BLAS ops packed side by side in the scratch: they overlap on the GPU, one barrier at the end
+			u64 scratch_off = 0;
+			const D3D12_GPU_VIRTUAL_ADDRESS scratch_base = batch->scratch->GetGPUVirtualAddress();
+			auto scratch_at = [&](u64 bytes) -> D3D12_GPU_VIRTUAL_ADDRESS {
+				const u64 need = (bytes + 255) & ~u64(255);
+				if (scratch_off + need > batch->scratch_cap)
+				{
+					l->ResourceBarrier(1, &scratch_barrier);
+					scratch_off = 0;
+				}
+				const D3D12_GPU_VIRTUAL_ADDRESS va = scratch_base + scratch_off;
+				scratch_off += need;
+				return va;
+			};
 			for (const DynBuild::SkinBlasOp& sb : batch->skin_blas)
 			{
 				D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC d = {};
@@ -5187,9 +5286,8 @@ namespace
 				d.Inputs.pGeometryDescs = sb.geoms.data();
 				d.SourceAccelerationStructureData = sb.is_update ? sb.blas->GetGPUVirtualAddress() : 0;
 				d.DestAccelerationStructureData = sb.blas->GetGPUVirtualAddress();
-				d.ScratchAccelerationStructureData = batch->scratch->GetGPUVirtualAddress();
+				d.ScratchAccelerationStructureData = scratch_at(sb.scratch);
 				l->BuildRaytracingAccelerationStructure(&d, 0, nullptr);
-				l->ResourceBarrier(1, &scratch_barrier);
 				D3D12_RESOURCE_BARRIER bb = {};
 				bb.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
 				bb.UAV.pResource = sb.blas;
@@ -5197,35 +5295,27 @@ namespace
 			}
 			if (!batch->wind_blas.empty())
 			{
-				u64 scratch_off = 0;
-				const D3D12_GPU_VIRTUAL_ADDRESS scratch_base = batch->scratch->GetGPUVirtualAddress();
 				for (const DynBuild::WindBlasOp& wb : batch->wind_blas)
 				{
-					const u64 need = ((wb.is_update ? wb.update_scratch : wb.build_scratch) + 255) & ~u64(255);
-					if (scratch_off + need > batch->scratch_cap)
-					{
-						l->ResourceBarrier(1, &scratch_barrier);
-						scratch_off = 0;
-					}
 					D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC d = {};
 					d.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-					d.Inputs.Flags = kWindBlasFlags | (wb.is_update ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE
+					d.Inputs.Flags = (wb.updatable ? kWindBlasFlags : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE) | (wb.is_update ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE
 					                                                : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_NONE);
 					d.Inputs.NumDescs = 1;
 					d.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
 					d.Inputs.pGeometryDescs = &wb.geom;
 					d.SourceAccelerationStructureData = wb.is_update ? wb.blas->GetGPUVirtualAddress() : 0;
 					d.DestAccelerationStructureData = wb.blas->GetGPUVirtualAddress();
-					d.ScratchAccelerationStructureData = scratch_base + scratch_off;
+					d.ScratchAccelerationStructureData = scratch_at(wb.is_update ? wb.update_scratch : wb.build_scratch);
 					l->BuildRaytracingAccelerationStructure(&d, 0, nullptr);
-					scratch_off += need;
 					D3D12_RESOURCE_BARRIER bb = {};
 					bb.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
 					bb.UAV.pResource = wb.blas;
 					blas_barriers.push_back(bb);
 				}
-				blas_barriers.push_back(scratch_barrier);
 			}
+			if (!batch->skin_blas.empty() || !batch->wind_blas.empty())
+				blas_barriers.push_back(scratch_barrier); // the TLAS build below reuses the scratch from offset 0
 			if (!blas_barriers.empty())
 				l->ResourceBarrier(UINT(blas_barriers.size()), blas_barriers.data());
 
@@ -5252,6 +5342,8 @@ namespace
 		s_dyn_stats.new_blas = u32(batch->new_blas.size());
 		s_dyn_stats.skin_objects = n_skin_objs;
 		s_dyn_stats.skin_meshes = n_skin_meshes;
+		s_dyn_stats.hud_instances = n_hud_inst;
+		s_hud_tlas_frame = n_hud_inst ? Device.dwFrame : u32(-1);
 		s_dyn_stats.skin_builds = n_skin_builds;
 		s_dyn_stats.skin_refits = n_skin_refits;
 		s_dyn_stats.wind_trees = n_wind_trees;
@@ -5809,6 +5901,42 @@ bool sun_sigma_active()
 	return s_sun_active && s_sun_sigma_used;
 }
 
+// RTX: the HUD graph of this frame (hands, weapon, attachments), taken as it's drawn: the graph is cleared then
+
+// RTX: kMaskHud for the shadow passes when this frame's TLAS has the HUD models (the shaders trace it only from
+// HUD pixels, every other ray drops the bit), and the HUD's clip-space scale against the world projection (the HUD
+// shares the world view, its own FOV): NDC * scale is the world-projection NDC of the same view ray
+static u32 hud_shadow_mask()
+{
+	return (ps_rtx_hud_shadows && s_hud_tlas_frame == Device.dwFrame) ? kMaskHud : 0u;
+}
+static float hud_clip_scale_x() { return Device.mProject._11 / Device.mProjectHud._11; }
+static float hud_clip_scale_y() { return Device.mProject._22 / Device.mProjectHud._22; }
+
+void hud_begin()
+{
+	if (Device.m_SecondViewport.IsSVPFrame())
+		return;
+	s_hud_items.clear();
+	s_hud_frame = Device.dwFrame;
+}
+
+void hud_add(dxRender_Visual* V, const Fmatrix* xform)
+{
+	if (Device.m_SecondViewport.IsSVPFrame() || !V || !xform || s_hud_frame != Device.dwFrame)
+		return;
+	s_hud_items.push_back({ V, *xform });
+}
+
+void scene_update(CRenderTarget* t)
+{
+	// the same call the first RT pass of the frame would make (update_frame_scene runs once per frame), moved
+	// to the start so its cost is a scope of its own instead of sticking to whichever pass came first
+	if (!t || !ps_rtx_enable || Device.m_SecondViewport.IsSVPFrame() || !s_scene.ready || !s_scene.tlas || !check_device())
+		return;
+	update_frame_scene();
+}
+
 void sun_shadows(CRenderTarget* t)
 {
 	s_sun_active = false;
@@ -5837,7 +5965,7 @@ void sun_shadows(CRenderTarget* t)
 	bool soft = ps_rtx_sun_soft != 0 && ps_rtx_sun_angle > 0.001f;
 	bool use_sigma = false;
 #ifdef XR_NRD_SDK
-	if (soft && ps_rtx_sun_denoiser != 0 && ensure_nrd_sigma(s_sun_w, s_sun_h))
+	if (soft && ps_rtx_sun_denoiser != 0 && !rr_raw() && ensure_nrd_sigma(s_sun_w, s_sun_h))
 		use_sigma = true;
 #endif
 	if (soft && !use_sigma &&
@@ -5876,6 +6004,9 @@ void sun_shadows(CRenderTarget* t)
 	reinterpret_cast<u32*>(c)[46] = soft ? s_sun_raw_uav.index : 0u;
 #endif
 	c[47] = tan_half;
+	// RTX: HUD self-shadows: kMaskHud in g_mask, the HUD clip scale (16.14 fixed point) in the high half of the mode slot
+	reinterpret_cast<u32*>(c)[23] |= hud_shadow_mask();
+	reinterpret_cast<u32*>(c)[43] |= u32(_min(_max(hud_clip_scale_x(), 0.f), 3.99f) * 16384.f + 0.5f) << 16;
 
 	std::array<float, kConstants> t_consts = {};
 	std::array<float, kConstants> s_consts = {};
@@ -6136,7 +6267,7 @@ void sun_shadows(CRenderTarget* t)
 			u32* tu = reinterpret_cast<u32*>(t_consts.data());
 			tu[20] = s_sun_w;
 			tu[21] = s_sun_h;
-			tu[22] = reset ? 1u : 0u;
+			tu[22] = (reset || rr_raw()) ? 1u : 0u;
 			tu[23] = has_mv ? 1u : 0u;
 			XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(t_consts.data() + 24), tl);
 			tu[27] = s_sun_raw_srv.index;
@@ -6160,6 +6291,7 @@ void sun_shadows(CRenderTarget* t)
 			s_consts[4] = Device.mProject._22;
 			s_consts[5] = c[19];
 			su[6] = frame_idx;
+			su[7] = rr_raw() ? 1u : 0u; // RTX: DLSS RR: no spatial filter
 		}
 	}
 	else
@@ -6592,6 +6724,18 @@ namespace
 	}
 }
 
+// RTX: the SSFX screen space shadows (sun: ssfx_sss, lamps: ssfx_sss_ext) step aside for the RT shadows of this
+// frame; rt_sun 0 / rt_lights 0 / rt_enable 0 bring them back
+bool sun_will_run()
+{
+	return ps_rtx_enable != 0 && ps_rtx_sun != 0 && s_scene.ready && s_scene.tlas != nullptr && !Device.m_SecondViewport.IsSVPFrame();
+}
+
+bool lights_will_run()
+{
+	return ps_rtx_enable != 0 && ps_rtx_lights != 0 && s_scene.ready && s_scene.tlas != nullptr && !Device.m_SecondViewport.IsSVPFrame();
+}
+
 bool refl_will_run()
 {
 	return ps_rtx_enable != 0 && ps_rtx_refl != 0 && s_scene.ready && s_scene.tlas != nullptr;
@@ -6635,7 +6779,7 @@ bool reflections(CRenderTarget* t)
 
 	const u32 fw = position->dwWidth;
 	const u32 fh = position->dwHeight;
-	const u32 scale = ps_rtx_refl_half ? 2u : 1u;
+	const u32 scale = (ps_rtx_refl_half && !rr_full()) ? 2u : 1u;
 	const u32 rw = (fw + scale - 1u) / scale;
 	const u32 rh = (fh + scale - 1u) / scale;
 
@@ -6731,7 +6875,7 @@ bool reflections(CRenderTarget* t)
 		tc[16] = Device.vCameraPosition.x; tc[17] = Device.vCameraPosition.y; tc[18] = Device.vCameraPosition.z;
 		tc[19] = rc[19];
 		u32* tu = reinterpret_cast<u32*>(tc.data());
-		tu[20] = rw; tu[21] = rh; tu[22] = reset ? 1u : 0u; tu[23] = has_mv ? 1u : 0u;
+		tu[20] = rw; tu[21] = rh; tu[22] = (reset || rr_raw()) ? 1u : 0u; tu[23] = has_mv ? 1u : 0u;
 		XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(tc.data() + 24), tl);
 		tu[27] = s_refl_raw_srv.index;
 		XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(tc.data() + 28), dx);
@@ -6756,7 +6900,7 @@ bool reflections(CRenderTarget* t)
 		sc[9] = ps_rtx_refl_max_roughness;
 		sc[10] = ps_rtx_refl_smooth;
 		sc[11] = ps_rtx_refl_weapon_smooth;
-		su[12] = skip_flags;
+		su[12] = skip_flags | (rr_raw() ? 4u : 0u); // RTX: 4: DLSS RR, no spatial filter
 	}
 
 	std::vector<Read> reads;
@@ -7463,7 +7607,7 @@ bool ao(CRenderTarget* t)
 
 	const u32 fw = position->dwWidth;
 	const u32 fh = position->dwHeight;
-	const u32 scale = ps_rtx_ao_half ? 2u : 1u;
+	const u32 scale = (ps_rtx_ao_half && !rr_full()) ? 2u : 1u;
 	const u32 rw = (fw + scale - 1u) / scale;
 	const u32 rh = (fh + scale - 1u) / scale;
 
@@ -7538,7 +7682,7 @@ bool ao(CRenderTarget* t)
 		tc[16] = Device.vCameraPosition.x; tc[17] = Device.vCameraPosition.y; tc[18] = Device.vCameraPosition.z;
 		tc[19] = ac[19];
 		u32* tu = reinterpret_cast<u32*>(tc.data());
-		tu[20] = rw; tu[21] = rh; tu[22] = reset ? 1u : 0u; tu[23] = has_mv ? 1u : 0u;
+		tu[20] = rw; tu[21] = rh; tu[22] = (reset || rr_raw()) ? 1u : 0u; tu[23] = has_mv ? 1u : 0u;
 		XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(tc.data() + 24), tl);
 		tu[27] = s_ao_raw_srv.index;
 		XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(tc.data() + 28), dx);
@@ -7562,6 +7706,8 @@ bool ao(CRenderTarget* t)
 		sc[8] = ps_rtx_ao_intensity;
 		sc[9] = 90.f;
 		sc[10] = 120.f;
+		reinterpret_cast<u32*>(sc.data())[11] = rr_raw() ? 1u : 0u; // RTX: DLSS RR: no spatial filter
+		reinterpret_cast<u32*>(sc.data())[12] = frame_idx; // RTX: stochastic upsampling under RR
 	}
 
 	std::vector<Read> reads;
@@ -8635,6 +8781,7 @@ namespace
 	ID3D12PipelineState* s_gs_pso = nullptr; bool s_gs_failed = false;
 	ID3D12PipelineState* s_gn_pso = nullptr; bool s_gn_failed = false; // RTX: rt_gip_nrd_pack
 	ID3D12PipelineState* s_go_pso = nullptr; bool s_go_failed = false; // RTX: rt_gip_nrd_out
+	ID3D12PipelineState* s_gro_pso = nullptr; bool s_gro_failed = false; // RTX: rt_gip_raw_out (DLSS RR)
 	int s_gip_prev_nrd = -1;
 	bool s_gip_used_nrd = false;
 	// RTX: GPU timestamps of the GIP passes (rt_stats): update, resolve, trace, denoise
@@ -8660,6 +8807,17 @@ namespace
 		bool alloc = false;
 	};
 	GipTex s_gip_raw, s_gip_hist[2], s_gip_z[2], s_gip_out;
+	// RTX: shared primary hits (rt_primary_hits.hlsl), render resolution
+	ID3D12PipelineState* s_ph_pso = nullptr;
+	bool s_ph_failed = false;
+	GipTex s_ph_tex;
+	u32 s_ph_w = 0, s_ph_h = 0;
+	// RTX: DLSS Ray Reconstruction guide buffers (rt_rr_guides.hlsl), render resolution
+	ID3D12PipelineState* s_rrg_pso = nullptr;
+	bool s_rrg_failed = false;
+	GipTex s_rr_diff, s_rr_spec, s_rr_nrm;
+	u32 s_rr_w = 0, s_rr_h = 0;
+	bool s_rr_valid = false;
 	ref_texture s_gip_tex;
 	u32 s_gip_rw = 0, s_gip_rh = 0, s_gip_fw = 0, s_gip_fh = 0;
 	u32 s_gip_frame = 0;
@@ -9381,6 +9539,12 @@ namespace
 		s_gip_tex = nullptr;
 		gip_release_tex(s_gip_raw);
 		gip_release_tex(s_gip_out);
+		gip_release_tex(s_rr_diff); gip_release_tex(s_rr_spec); gip_release_tex(s_rr_nrm);
+		gip_release_tex(s_ph_tex);
+		s_ph_w = s_ph_h = 0;
+		s_ph_frame = 0;
+		s_rr_w = s_rr_h = 0;
+		s_rr_valid = false;
 		for (int i = 0; i < 2; ++i)
 		{
 			gip_release_tex(s_gip_hist[i]);
@@ -9461,9 +9625,9 @@ bool gip(CRenderTarget* t)
 	// a cheap diffuse signal) and rt_gip_nrd_out upsamples to the render resolution by the nearest depth
 	bool use_nrd = false;
 #ifdef XR_NRD_SDK
-	use_nrd = ps_rtx_gi_pixel_denoiser != 0 && !s_rb.failed;
+	use_nrd = ps_rtx_gi_pixel_denoiser != 0 && !s_rb.failed && !rr_raw();
 #endif
-	const u32 scale = ps_rtx_gi_pixel_half ? 2u : 1u;
+	const u32 scale = (ps_rtx_gi_pixel_half && !rr_full()) ? 2u : 1u;
 	const u32 rw = (fw + scale - 1u) / scale;
 	const u32 rh = (fh + scale - 1u) / scale;
 	if (!ensure_position_srv(pos_res) || !ensure_sharc() || !ensure_gip_targets(fw, fh, rw, rh, false))
@@ -9473,7 +9637,10 @@ bool gip(CRenderTarget* t)
 	                !create_pipeline(L"rt_gip_nrd_out.hlsl", s_go_pso, s_go_failed) || !ensure_reblur(rw, rh)))
 		use_nrd = false;
 #endif
-	if (!use_nrd && (!create_pipeline(L"rt_gip_temporal.hlsl", s_gt_pso, s_gt_failed) ||
+	const bool gi_raw = rr_raw();
+	if (gi_raw && !create_pipeline(L"rt_gip_raw_out.hlsl", s_gro_pso, s_gro_failed))
+		return false;
+	if (!use_nrd && !gi_raw && (!create_pipeline(L"rt_gip_temporal.hlsl", s_gt_pso, s_gt_failed) ||
 	                 !create_pipeline(L"rt_gip_spatial.hlsl", s_gs_pso, s_gs_failed) || !ensure_gip_targets(fw, fh, rw, rh, true)))
 		return false;
 	const bool has_mv = mv_res && RImplementation.o.ssfx_motionvectors && ensure_mv_srv(mv_res);
@@ -9501,7 +9668,7 @@ bool gip(CRenderTarget* t)
 	const u32 frame_idx = s_gip_frame++;
 	const bool reset = s_gip_reset || Device.dwPrecacheFrame != 0 || s_gip_last_frame == 0 ||
 	                   (Device.dwFrame - s_gip_last_frame > 3) || s_gip_prev_half != int(scale) ||
-	                   s_gip_prev_nrd != (use_nrd ? 1 : 0) ||
+	                   s_gip_prev_nrd != (use_nrd ? 1 : (gi_raw ? 2 : 0)) ||
 	                   Device.vCameraPosition.distance_to(s_gip_prev_pos) > 5.0f ||
 	                   Device.vCameraDirection.dotproduct(s_gip_prev_dir) < 0.7f;
 	const bool clear = s_sharc_clear;
@@ -9565,7 +9732,7 @@ bool gip(CRenderTarget* t)
 		tc[16] = Device.vCameraPosition.x; tc[17] = Device.vCameraPosition.y; tc[18] = Device.vCameraPosition.z;
 		tc[19] = gc[19];
 		u32* tu = reinterpret_cast<u32*>(tc.data());
-		tu[20] = rw; tu[21] = rh; tu[22] = reset ? 1u : 0u; tu[23] = has_mv ? 1u : 0u;
+		tu[20] = rw; tu[21] = rh; tu[22] = (reset || rr_raw()) ? 1u : 0u; tu[23] = has_mv ? 1u : 0u;
 		XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(tc.data() + 24), tl);
 		tu[27] = s_gip_raw.srv.index;
 		XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(tc.data() + 28), dx);
@@ -9629,6 +9796,17 @@ bool gip(CRenderTarget* t)
 	ID3D12PipelineState* pso_gn = s_gn_pso;
 	ID3D12PipelineState* pso_go = s_go_pso;
 #endif
+
+	std::array<float, kConstants> roc = {};
+	if (gi_raw)
+	{
+		u32* ru = reinterpret_cast<u32*>(roc.data());
+		ru[0] = fw; ru[1] = fh; ru[3] = s_gip_raw.srv.index; ru[4] = s_gip_out.uav.index;
+		roc[5] = gc[19];
+		ru[6] = scale; ru[7] = rw; ru[8] = rh;
+		ru[2] = frame_idx; // RTX: stochastic upsampling under RR
+	}
+	ID3D12PipelineState* pso_gro = s_gro_pso;
 
 	std::vector<Read> reads;
 	scene_reads(reads, false);
@@ -9758,6 +9936,16 @@ bool gip(CRenderTarget* t)
 		}
 		else
 #endif
+		if (gi_raw)
+		{
+			r.Transition(raw_res, srv_state);
+			r.Transition(out_res, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			l = r.List();
+			l->SetPipelineState(pso_gro);
+			l->SetComputeRoot32BitConstants(0, kConstants, roc.data(), 0);
+			l->Dispatch((fw + 7u) / 8u, (fh + 7u) / 8u, 1);
+		}
+		else
 		{
 			r.Transition(raw_res, srv_state);
 			r.Transition(hist_prev, srv_state);
@@ -9791,8 +9979,179 @@ bool gip(CRenderTarget* t)
 	s_gip_last_frame = Device.dwFrame;
 	s_gip_reset = false;
 	s_gip_prev_half = int(scale);
-	s_gip_prev_nrd = use_nrd ? 1 : 0;
+	s_gip_prev_nrd = use_nrd ? 1 : (gi_raw ? 2 : 0);
 	s_gip_active = true;
+	return true;
+}
+
+
+bool rr_guides(CRenderTarget* t)
+{
+	s_rr_valid = false;
+	if (!t || !g_rtx_rr_live || Device.m_SecondViewport.IsSVPFrame())
+		return false;
+	if (!check_device() || !create_pipeline(L"rt_rr_guides.hlsl", s_rrg_pso, s_rrg_failed))
+		return false;
+	auto surf_ptr = [](CRT* rt) -> dx12::Resource* {
+		dx12::Resource* r = rt && rt->pTexture ? rt->pTexture->surface_get() : nullptr;
+		if (r)
+			r->Release();
+		return r;
+	};
+	CRT* position = t->rt_Position._get();
+	dx12::Resource* pos_res = surf_ptr(position);
+	dx12::Resource* col_res = surf_ptr(t->rt_Color._get());
+	dx12::Resource* mv_res = surf_ptr(t->rt_ssfx_motion_vectors._get());
+	if (!position || !pos_res || !col_res)
+		return false;
+	const u32 w = position->dwWidth, h = position->dwHeight;
+	if (!ensure_position_srv(pos_res) || !ensure_gbuf_color_srv(col_res))
+		return false;
+	if (!s_rr_diff.tex || s_rr_w != w || s_rr_h != h)
+	{
+		if (s_rr_diff.tex)
+			HW.pDevice->WaitIdle();
+		if (!gip_make(s_rr_diff, w, h, DXGI_FORMAT_R8G8B8A8_UNORM) || !gip_make(s_rr_spec, w, h, DXGI_FORMAT_R8G8B8A8_UNORM) ||
+		    !gip_make(s_rr_nrm, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT))
+			return false;
+		s_rr_w = w; s_rr_h = h;
+		Msg("* RTX: DLSS RR guide buffers %ux%u", w, h);
+	}
+	const bool has_mv = mv_res && RImplementation.o.ssfx_motionvectors && ensure_mv_srv(mv_res);
+
+	std::array<float, kConstants> tmp = {}, c = {};
+	common_constants(tmp.data(), w, h, Device.dwFrame);
+	u32* cu = reinterpret_cast<u32*>(c.data());
+	cu[0] = w; cu[1] = h;
+	cu[2] = s_gbuf_col_srv.index;
+	cu[3] = has_mv ? s_mv_srv.index : 0xFFFFFFFFu;
+	cu[4] = s_rr_diff.uav.index; cu[5] = s_rr_spec.uav.index; cu[6] = s_rr_nrm.uav.index;
+	c[7] = tmp[19];
+	c[8] = ps_rtx_refl_smooth; c[9] = ps_rtx_refl_weapon_smooth;
+	const Fmatrix& iv = Device.mInvView;
+	c[12] = iv._11; c[13] = iv._12; c[14] = iv._13;
+	c[16] = iv._21; c[17] = iv._22; c[18] = iv._23;
+	c[20] = iv._31; c[21] = iv._32; c[22] = iv._33;
+
+	std::vector<Read> reads;
+	const D3D12_GPU_VIRTUAL_ADDRESS env_va = update_env_constants(reads, false);
+	if (!env_va)
+		return false;
+	const D3D12_RESOURCE_STATES both_srv = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	reads.push_back({ pos_res, both_srv });
+	reads.push_back({ col_res, both_srv });
+	if (has_mv)
+		reads.push_back({ mv_res, both_srv });
+	dx12::Resource* outs[3] = { s_rr_diff.tex, s_rr_spec.tex, s_rr_nrm.tex };
+	ID3D12PipelineState* pso = s_rrg_pso;
+	ID3D12RootSignature* root = s_root;
+	ID3D12DescriptorHeap* heap = HW.pContext->ShaderVisibleHeap();
+	const D3D12_GPU_DESCRIPTOR_HANDLE pos_gpu = s_pos_gpu;
+	const D3D12_GPU_DESCRIPTOR_HANDLE tbl_uav = s_rr_diff.uav_tbl_gpu;
+	ID3D12Resource* tlas = s_scene.tlas;
+	const D3D12_GPU_VIRTUAL_ADDRESS geom_va = s_scene.geom_base_buf ? s_scene.geom_base_buf->GetGPUVirtualAddress() : 0;
+
+	RCache.OnFrameEnd();
+	HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
+		for (const Read& x : reads)
+			r.Transition(x.res, x.state);
+		for (dx12::Resource* o : outs)
+			r.Transition(o, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		ID3D12GraphicsCommandList* l = r.List();
+		l->SetDescriptorHeaps(1, &heap);
+		l->SetComputeRootSignature(root);
+		l->SetPipelineState(pso);
+		l->SetComputeRoot32BitConstants(0, kConstants, c.data(), 0);
+		if (tlas)
+			l->SetComputeRootShaderResourceView(1, tlas->GetGPUVirtualAddress());
+		l->SetComputeRootDescriptorTable(2, tbl_uav);
+		l->SetComputeRootDescriptorTable(3, pos_gpu);
+		if (geom_va)
+			l->SetComputeRootShaderResourceView(4, geom_va);
+		l->SetComputeRootConstantBufferView(5, env_va);
+		l->Dispatch((w + 7u) / 8u, (h + 7u) / 8u, 1);
+		for (dx12::Resource* o : outs)
+			r.Transition(o, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+	});
+	RCache.OnFrameEnd();
+	s_rr_valid = true;
+	return true;
+}
+
+
+bool primary_hits(CRenderTarget* t)
+{
+	s_ph_frame = 0;
+	if (!t || !ps_rtx_primary_shared || !ps_rtx_enable || Device.m_SecondViewport.IsSVPFrame() || !s_scene.ready || !s_scene.tlas)
+		return false;
+	if (!check_device() || !create_pipeline(L"rt_primary_hits.hlsl", s_ph_pso, s_ph_failed))
+		return false;
+	CRT* position = t->rt_Position._get();
+	dx12::Resource* pos_res = position && position->pTexture ? position->pTexture->surface_get() : nullptr;
+	if (pos_res)
+		pos_res->Release();
+	if (!position || !pos_res || !ensure_position_srv(pos_res))
+		return false;
+	const u32 w = position->dwWidth, h = position->dwHeight;
+	if (!s_ph_tex.tex || s_ph_w != w || s_ph_h != h)
+	{
+		if (s_ph_tex.tex)
+			HW.pDevice->WaitIdle();
+		if (!gip_make(s_ph_tex, w, h, DXGI_FORMAT_R32G32B32A32_UINT))
+			return false;
+		s_ph_w = w; s_ph_h = h;
+		Msg("* RTX: shared primary hits %ux%u", w, h);
+	}
+	update_frame_scene();
+
+	std::array<float, kConstants> c = {};
+	common_constants(c.data(), w, h, Device.dwFrame);
+	reinterpret_cast<u32*>(c.data())[27] = s_ph_tex.uav.index;
+
+	std::vector<Read> reads;
+	scene_reads(reads, false);
+	const D3D12_GPU_VIRTUAL_ADDRESS env_va = update_env_constants(reads, false);
+	if (!env_va)
+		return false;
+	reads.push_back({ pos_res, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE });
+	dx12::Resource* out = s_ph_tex.tex;
+	ID3D12PipelineState* pso = s_ph_pso;
+	ID3D12RootSignature* root = s_root;
+	ID3D12DescriptorHeap* heap = HW.pContext->ShaderVisibleHeap();
+	ID3D12Resource* tlas = s_scene.tlas;
+	const D3D12_GPU_VIRTUAL_ADDRESS geom_va = s_scene.geom_base_buf ? s_scene.geom_base_buf->GetGPUVirtualAddress() : 0;
+	const D3D12_GPU_DESCRIPTOR_HANDLE pos_gpu = s_pos_gpu;
+	const D3D12_GPU_DESCRIPTOR_HANDLE tbl_uav = s_ph_tex.uav_tbl_gpu;
+	RCache.OnFrameEnd();
+	HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
+		for (const Read& x : reads)
+			r.Transition(x.res, x.state);
+		r.Transition(out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		ID3D12GraphicsCommandList* l = r.List();
+		l->SetDescriptorHeaps(1, &heap);
+		l->SetComputeRootSignature(root);
+		l->SetPipelineState(pso);
+		l->SetComputeRoot32BitConstants(0, kConstants, c.data(), 0);
+		l->SetComputeRootShaderResourceView(1, tlas->GetGPUVirtualAddress());
+		l->SetComputeRootDescriptorTable(2, tbl_uav);
+		l->SetComputeRootDescriptorTable(3, pos_gpu);
+		l->SetComputeRootShaderResourceView(4, geom_va);
+		l->SetComputeRootConstantBufferView(5, env_va);
+		l->Dispatch((w + 7u) / 8u, (h + 7u) / 8u, 1);
+		r.Transition(out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+	});
+	RCache.OnFrameEnd();
+	s_ph_srv = s_ph_tex.srv.index;
+	s_ph_frame = Device.dwFrame;
+	return true;
+}
+
+bool rr_get_guides(ID3DResource*& diffuse, ID3DResource*& specular, ID3DResource*& normals)
+{
+	diffuse = specular = normals = nullptr;
+	if (!s_rr_valid)
+		return false;
+	diffuse = s_rr_diff.tex; specular = s_rr_spec.tex; normals = s_rr_nrm.tex;
 	return true;
 }
 
@@ -10182,8 +10541,10 @@ bool light_trace(light* L)
 		c[30] = ps_rtx_sun_bias.x; // offset along the normal: x + depth * y
 		c[31] = ps_rtx_sun_bias.y;
 		const Fmatrix& v = Device.mView;
-		const float view[12] = { v._11, v._12, v._13, 0, v._21, v._22, v._23, 0, v._31, v._32, v._33, 0 };
+		// RTX: w: the HUD clip scale (x, y) for the HUD pixels' own positions; kMaskHud in g_mask for their self-shadows
+		const float view[12] = { v._11, v._12, v._13, hud_clip_scale_x(), v._21, v._22, v._23, hud_clip_scale_y(), v._31, v._32, v._33, 0 };
 		memcpy(c + 32, view, sizeof(view));
+		cu[23] |= hud_shadow_mask();
 		cu[44] = soft ? s_lraw_uav.index : 0;
 		cu[45] = soft ? u32(g.slot) : 0xFFFFFFFFu;
 		cu[46] = u32(x0) | (u32(y0) << 16);
@@ -11096,8 +11457,8 @@ void reload_shaders()
 	s_vol_reset = true;
 	safe_release(s_su_pso); safe_release(s_sr_pso); safe_release(s_gp_pso); safe_release(s_gt_pso); safe_release(s_gs_pso);
 	s_su_failed = s_sr_failed = s_gp_failed = s_gt_failed = s_gs_failed = false;
-	safe_release(s_gn_pso); safe_release(s_go_pso);
-	s_gn_failed = s_go_failed = false;
+	safe_release(s_gn_pso); safe_release(s_go_pso); safe_release(s_gro_pso); safe_release(s_rrg_pso); safe_release(s_ph_pso);
+	s_gn_failed = s_go_failed = s_gro_failed = s_rrg_failed = s_ph_failed = false;
 #ifdef XR_NRD_SDK
 	s_rb.failed = false; // retry REBLUR after a reload
 	s_fog_rb.failed = false; s_fog_rb.have_prev = false;
@@ -11694,6 +12055,21 @@ void frame(CRenderTarget* t)
 		const float view_rot[12] = { v._11, v._12, v._13, 0, v._21, v._22, v._23, 0, v._31, v._32, v._33, 0 };
 		memcpy(c + 28, view_rot, sizeof(view_rot));
 	}
+	// mode 13 reads the SSS motion vectors' HUD flag (index in the unused w of the view's first row)
+	dx12::Resource* dbg_mv = nullptr;
+	reinterpret_cast<u32*>(c)[31] = 0xFFFFFFFFu;
+	if (need_dbg_dispatch && ps_rtx_debug_view == 13)
+	{
+		CRT* mv_rt = t->rt_ssfx_motion_vectors._get();
+		dx12::Resource* mv = mv_rt && mv_rt->pTexture ? mv_rt->pTexture->surface_get() : nullptr;
+		if (mv)
+			mv->Release(); // surface_get adds a reference; the render target keeps the texture
+		if (mv && RImplementation.o.ssfx_motionvectors && ensure_mv_srv(mv))
+		{
+			dbg_mv = mv;
+			reinterpret_cast<u32*>(c)[31] = s_mv_srv.index;
+		}
+	}
 
 	dx12::Resource* out = need_dbg_dispatch ? s_out : nullptr;
 	dx12::Resource* pos = need_dbg_dispatch ? pos_res : nullptr;
@@ -11720,6 +12096,8 @@ void frame(CRenderTarget* t)
 		}
 		if (ps_rtx_debug_view == 11 && s_ao_out && s_ao_active)
 			reads.push_back({ s_ao_out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE });
+		if (dbg_mv)
+			reads.push_back({ dbg_mv, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE });
 		env_cb = update_env_constants(reads, need_mats);
 	}
 	const D3D12_GPU_VIRTUAL_ADDRESS geoms = s_scene.geom_base_buf ? s_scene.geom_base_buf->GetGPUVirtualAddress() : 0;
@@ -11805,6 +12183,9 @@ void frame(CRenderTarget* t)
 namespace rtx
 {
 void frame(CRenderTarget*) {}
+void hud_begin() {}
+void hud_add(dxRender_Visual*, const Fmatrix*) {}
+void scene_update(CRenderTarget*) {}
 void sun_shadows(CRenderTarget*) {}
 void gi_frame(CRenderTarget*) {}
 bool gi_active() { return false; }
@@ -11812,6 +12193,8 @@ void set_gi_combine_constants() {}
 bool sun_active() { return false; }
 bool sun_sigma_active() { return false; }
 bool patch_sun_shader(LPCSTR, LPCSTR, u32, xr_string&) { return false; }
+bool sun_will_run() { return false; }
+bool lights_will_run() { return false; }
 bool refl_will_run() { return false; }
 bool refl_active() { return false; }
 bool reflections(CRenderTarget*) { return false; }
@@ -11829,6 +12212,9 @@ void sun_volume_constants() {}
 bool patch_sun_vol_shader(LPCSTR, LPCSTR, u32, xr_string&) { return false; }
 bool ao(CRenderTarget*) { return false; }
 bool gip(CRenderTarget*) { return false; }
+bool rr_guides(CRenderTarget*) { return false; }
+bool primary_hits(CRenderTarget*) { return false; }
+bool rr_get_guides(ID3DResource*& a, ID3DResource*& b, ID3DResource*& c) { a = b = c = nullptr; return false; }
 bool gip_active() { return false; }
 void water_reset() {}
 bool water_begin(CRenderTarget*) { return false; }

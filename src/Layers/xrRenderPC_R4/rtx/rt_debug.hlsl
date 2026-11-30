@@ -69,6 +69,33 @@ void main(uint3 id : SV_DispatchThreadID)
 	if (g_mode == 4)
 		dir.xz = -dir.xz; // turned 180 degrees around the vertical: the view behind the camera, upright
 
+	// Mode 13: how the RT passes classify a G-buffer pixel as HUD: red by the material alone (mtl > 1.18, what the
+	// light and sun shadow passes used), green by the SSS motion vectors' HUD flag alone, yellow by both; grey: the
+	// material value of a world pixel, black: sky
+	if (g_mode == 13)
+	{
+		const float4 gb = g_position[id.xy];
+		if (!(gb.z > 0.01f))
+		{
+			g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
+			return;
+		}
+		const float mtl = rt_unpack_mtl(gb.w);
+		const bool m_terrain = abs(mtl - 1.333333f) <= 0.020f;
+		const bool m_flora = (!m_terrain) && (abs(mtl - 1.161290f) <= 0.020f);
+		const bool hud_m = !m_terrain && !m_flora && mtl > 1.180f;
+		const uint mv_srv = asuint(g_view[0].w);
+		bool hud_v = false;
+		if (mv_srv != 0xFFFFFFFFu)
+		{
+			Texture2D<float4> mv_tex = ResourceDescriptorHeap[mv_srv];
+			hud_v = mv_tex[id.xy].z > 0.5f;
+		}
+		const float gm = 0.15f + 0.5f * saturate(mtl / 1.333333f);
+		g_out[id.xy] = hud_m ? (hud_v ? float4(1, 1, 0, 1) : float4(1, 0, 0, 1)) : (hud_v ? float4(0, 1, 0, 1) : float4(gm, gm, gm, 1));
+		return;
+	}
+
 	// Mode 11: RTAO mask alone ($user$rtx_ao)
 	if (g_mode == 11)
 	{

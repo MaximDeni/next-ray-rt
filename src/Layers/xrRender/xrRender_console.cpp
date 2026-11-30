@@ -722,9 +722,12 @@ public:
 };
 extern u32 ps_r4_framegen; // r4_framegen.cpp
 extern int ps_r4_framegen_async; // r4_framegen.cpp
+extern int ps_r4_dlssg_frames, ps_r4_dlssg_dynamic; // r4_dlssg.cpp
+extern u32 ps_r4_reflex; // r4_dlssg.cpp
+xr_token reflex_token[] = { { "off", 0 }, { "on", 1 }, { "boost", 2 }, { 0, 0 } };
 extern int ps_r4_xefg_ui; // r4_xefg.cpp
 // 0 and 1 as written by builds where it was a switch (FSR's)
-xr_token framegen_token[] = { { "off", 0 }, { "fsr", 1 }, { "xess", 2 }, { "0", 0 }, { "1", 1 }, { 0, 0 } };
+xr_token framegen_token[] = { { "off", 0 }, { "fsr", 1 }, { "xess", 2 }, { "dlss", 3 }, { "0", 0 }, { "1", 1 }, { 0, 0 } };
 // r__dx12_threaded 0/1: D3D12 commands recorded on a worker thread (1), as DXVK records on its own thread, or on the
 // render thread at each call (0); switches at once
 int ps_r__dx12_threaded = 1;
@@ -755,11 +758,13 @@ public:
 };
 // RTX (r4_rtx.cpp): rt_enable, rt_debug_view, rt_trees, rt_dyn, rt_rebuild, rt_reload_shaders, rt_stats
 extern int ps_rtx_enable;
+extern int ps_rtx_rr, ps_rtx_rr_full, ps_rtx_wind_rebuild, ps_rtx_primary_shared;
 extern int ps_rtx_debug_view;
 extern int ps_rtx_trees;
 extern int ps_rtx_dyn;
 extern float ps_rtx_dyn_radius;
 extern int ps_rtx_skin;
+extern int ps_rtx_hud_shadows;
 extern float ps_rtx_skin_radius;
 extern int ps_rtx_skin_max;
 extern int ps_rtx_grass;
@@ -1674,11 +1679,16 @@ void xrRender_initconsole()
 	CMD1(CCC_Dx12Stats, "stat_dx12");
 	CMD1(CCC_PixCapture, "pix_capture"); // RTX: PIX GPU capture of the next frame(s), needs -pix
 	CMD4(CCC_Integer, "rt_enable", &ps_rtx_enable, 0, 1); // RTX: ray tracing (DXR 1.1)
-	CMD4(CCC_IntegerNotSaved, "rt_debug_view", &ps_rtx_debug_view, 0, 12); // RTX: debug views (r4_rtx.h, 11: RTAO, 12: reflection-hit material)
+	CMD4(CCC_Integer, "rt_rr", &ps_rtx_rr, 0, 1); // RTX: DLSS Ray Reconstruction instead of DLSS SR (vid_restart)
+	CMD4(CCC_Integer, "rt_primary_shared", &ps_rtx_primary_shared, 0, 1); // RTX: one shared primary ray per pixel
+	CMD4(CCC_Integer, "rt_wind_rebuild", &ps_rtx_wind_rebuild, 0, 240); // RTX: frames between full rebuilds of wind tree BLAS
+	CMD4(CCC_Integer, "rt_rr_full", &ps_rtx_rr_full, 0, 1); // RTX: under RR, GI/AO/reflections at render resolution
+	CMD4(CCC_IntegerNotSaved, "rt_debug_view", &ps_rtx_debug_view, 0, 13); // RTX: debug views (r4_rtx.h, 11: RTAO, 12: reflection-hit material, 13: HUD classification)
 	CMD4(CCC_Integer, "rt_trees", &ps_rtx_trees, 0, 1); // RTX: trees in the traced scene
 	CMD4(CCC_Integer, "rt_dyn", &ps_rtx_dyn, 0, 1); // RTX: dynamic objects in the traced scene
 	CMD4(CCC_Float, "rt_dyn_radius", &ps_rtx_dyn_radius, 5.f, 300.f); // RTX: dynamic collection radius (m)
 	CMD4(CCC_Integer, "rt_skin", &ps_rtx_skin, 0, 1); // RTX: skinned NPCs/mutants in the traced scene
+	CMD4(CCC_Integer, "rt_hud_shadows", &ps_rtx_hud_shadows, 0, 1); // RTX: hands and weapon shadow themselves (HUD models in the RT scene, HUD pixels only)
 	CMD4(CCC_Float, "rt_skin_radius", &ps_rtx_skin_radius, 5.f, 200.f); // RTX: skinned collection radius (m)
 	CMD4(CCC_Integer, "rt_skin_max", &ps_rtx_skin_max, 1, 64); // RTX: max skinned objects per frame
 	CMD4(CCC_Integer, "rt_grass", &ps_rtx_grass, 0, 1); // RTX: grass details in the traced scene
@@ -1779,8 +1789,11 @@ void xrRender_initconsole()
 	CMD1(CCC_RtxReloadShaders, "rt_reload_shaders"); // RTX: compile bin\rtx\*.hlsl again
 	CMD2(CCC_Dx12Threaded, "r__dx12_threaded", &ps_r__dx12_threaded);
 	CMD4(CCC_Integer, "r__dx12_gpu_pacing", &ps_r__dx12_gpu_pacing, 0, 1);
-	CMD3(CCC_Token, "r4_framegen", &ps_r4_framegen, framegen_token); // off, AMD FSR or Intel XeSS, vid_restart; needs an upscaler on
+	CMD3(CCC_Token, "r4_framegen", &ps_r4_framegen, framegen_token); // off, AMD FSR, Intel XeSS or NVIDIA DLSS (dlss: Streamline goes up at start, takes effect after a restart of the game), vid_restart; needs an upscaler on
 	CMD4(CCC_Integer, "r4_framegen_async", &ps_r4_framegen_async, 0, 1); // FSR's interpolation on the swap chain's compute queue
+	CMD4(CCC_Integer, "r4_dlssg_frames", &ps_r4_dlssg_frames, 1, 5); // DLSS frame generation: generated frames per rendered one (x2..x6, the GPU's maximum)
+	CMD3(CCC_Token, "r4_reflex", &ps_r4_reflex, reflex_token); // NVIDIA Reflex (NVIDIA GPUs, Streamline): off, on, on + boost; off <-> on takes a restart of the game
+	CMD4(CCC_Integer, "r4_dlssg_dynamic", &ps_r4_dlssg_dynamic, 0, 1); // DLSS frame generation: dynamic multi frame generation up to the refresh rate
 	CMD4(CCC_Integer, "r4_vrs", &ps_r4_vrs, 0, 1); // variable rate shading (r4_vrs.h)
 	CMD4(CCC_Float, "r4_vrs_threshold", &ps_r4_vrs_threshold, 0.f, 0.5f);
 	CMD4(CCC_IntegerNotSaved, "r4_vrs_debug", &ps_r4_vrs_debug, 0, 1);

@@ -233,18 +233,33 @@ bool gip_primary(uint2 full_xy, bool gbuf, out HitSurface surf, out float3 pos, 
 		return true;
 	}
 
-	RayDesc primary;
-	primary.Origin = g_cam_pos;
-	primary.Direction = dir;
-	primary.TMin = 0.05f;
-	primary.TMax = (depth / cos_view) * 1.1f + 0.5f;
+	// RTX: the gather (gbuf true, non-flora) reads the frame's shared primary hit (the same ray; it uses only the
+	// normal). The cache update traces its own: it needs the hit's albedo and dynamic flag, and grass for flora pixels
+	const bool use_shared = gbuf && !m_flora;
+	float t = 0.0f;
+	float3 ng_shared = -dir;
+	bool geom_shared = false;
+	bool ok = false;
+	if (use_shared)
+	{
+		bool two_unused;
+		ok = rt_primary_hit(g_scene, g_mask & ~8u, full_xy, g_cam_pos, dir, (depth / cos_view) * 1.1f + 0.5f, t, ng_shared, geom_shared, two_unused);
+	}
 	RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> p;
-	p.TraceRayInline(g_scene, RAY_FLAG_NONE, m_flora ? g_mask : (g_mask & ~8u), primary);
-	while (p.Proceed())
-		if (rt_alpha_pass(p.CandidateInstanceID(), p.CandidateGeometryIndex(), p.CandidatePrimitiveIndex(), p.CandidateTriangleBarycentrics()))
-			p.CommitNonOpaqueTriangleHit();
-	bool ok = p.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-	const float t = ok ? p.CommittedRayT() : 0.0f;
+	if (!use_shared)
+	{
+		RayDesc primary;
+		primary.Origin = g_cam_pos;
+		primary.Direction = dir;
+		primary.TMin = 0.05f;
+		primary.TMax = (depth / cos_view) * 1.1f + 0.5f;
+		p.TraceRayInline(g_scene, RAY_FLAG_NONE, m_flora ? g_mask : (g_mask & ~8u), primary);
+		while (p.Proceed())
+			if (rt_alpha_pass(p.CandidateInstanceID(), p.CandidateGeometryIndex(), p.CandidatePrimitiveIndex(), p.CandidateTriangleBarycentrics()))
+				p.CommitNonOpaqueTriangleHit();
+		ok = p.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+		t = ok ? p.CommittedRayT() : 0.0f;
+	}
 	if (ok)
 	{
 		const float hit_z = t * cos_view;
@@ -259,15 +274,25 @@ bool gip_primary(uint2 full_xy, bool gbuf, out HitSurface surf, out float3 pos, 
 		gip_gbuf_surface(gb, dir, cos_view, m_flora, surf, pos);
 		return true;
 	}
-	const uint inst = p.CommittedInstanceID();
-	if (!rt_hit_surface(inst, p.CommittedGeometryIndex(), p.CommittedPrimitiveIndex(),
-	                    p.CommittedTriangleBarycentrics(), p.CommittedObjectToWorld3x4(), dir, surf))
+	if (use_shared)
 	{
+		// only the normal of the surface is used by the gather (rt_gip.hlsl); albedo as rt_hit_surface's fallback
 		surf.albedo = 0.18f;
-		surf.normal = -dir;
+		surf.normal = geom_shared ? ng_shared : -dir;
+		surf.valid = true;
 	}
-	if (inst == 0xFFFFFEu)
-		surf.flags |= kGeomDyn;
+	else
+	{
+		const uint inst = p.CommittedInstanceID();
+		if (!rt_hit_surface(inst, p.CommittedGeometryIndex(), p.CommittedPrimitiveIndex(),
+		                    p.CommittedTriangleBarycentrics(), p.CommittedObjectToWorld3x4(), dir, surf))
+		{
+			surf.albedo = 0.18f;
+			surf.normal = -dir;
+		}
+		if (inst == 0xFFFFFEu)
+			surf.flags |= kGeomDyn;
+	}
 	const float pull = 0.01f + t * 0.0005f;
 	pos = g_cam_pos + dir * (t - pull) + surf.normal * pull;
 	return true;

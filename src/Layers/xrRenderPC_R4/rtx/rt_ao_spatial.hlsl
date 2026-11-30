@@ -19,7 +19,8 @@ cbuffer Constants : register(b0)
 	float g_ao_intensity;
 	float g_fade_start;
 	float g_fade_end;
-	uint g_pad;
+	uint g_raw; // RTX: 1 under DLSS Ray Reconstruction: no spatial filter
+	uint g_frame; // RTX: frame index (stochastic upsampling under RR)
 };
 
 [numthreads(8, 8, 1)]
@@ -116,6 +117,37 @@ void main(uint3 id : SV_DispatchThreadID)
 			center_ao = hc.x;
 			center_len = max(hc.y, 1.0f);
 		}
+		// RTX: under RR the bilinear average spread one sample's noise over 2x2 pixels (correlated, boiling); draw
+		// one of the four samples at random by the same weights instead
+		if (g_raw != 0u && up_w > 1e-4f)
+		{
+			const float u = rt_white2(id.xy, g_frame, 0xA7u).x * up_w;
+			float acc = 0.0f;
+			[unroll] for (int oy = 0; oy < 2; ++oy)
+			{
+				[unroll] for (int ox = 0; ox < 2; ++ox)
+				{
+					const int2 rp = clamp(r0 + int2(ox, oy), int2(0, 0), ao_dim - 1);
+					const float4 hs = hist_tex[rp];
+					if (hs.y < 0.5f)
+						continue;
+					const int2 fp = clamp(rp * int(g_scale), int2(0, 0), full_dim - 1);
+					const float4 fgb = g_position[fp];
+					if (!(fgb.z > 0.01f))
+						continue;
+					const float dz = abs(fgb.z - depth) / z_sigma;
+					if (dz > 3.5f)
+						continue;
+					const float3 fn = rt_unpack_gbuf_normal(fgb.xy);
+					const float w = max(bw[oy * 2 + ox], 0.05f) * pow(saturate(dot(center_n, fn)), 8.0f) * exp(-dz * dz);
+					if (w <= 1e-4f)
+						continue;
+					acc += w;
+					if (u < acc && acc - w <= u)
+						center_ao = hs.x;
+				}
+			}
+		}
 	}
 
 	// 5x5 cross-bilateral filter (wider step on low history length after disocclusion)
@@ -153,7 +185,7 @@ void main(uint3 id : SV_DispatchThreadID)
 		}
 	}
 
-	float ao = (w_sum > 1e-4f) ? (ao_sum / w_sum) : center_ao;
+	float ao = (g_raw == 0u && w_sum > 1e-4f) ? (ao_sum / w_sum) : center_ao;
 	ao = pow(max(ao, 1e-4f), max(g_ao_intensity, 0.0f));
 	const float fade = smoothstep(g_fade_start, g_fade_end, depth);
 	g_out[id.xy] = saturate(lerp(ao, 1.0f, fade));

@@ -3,6 +3,48 @@
 neXt-Ray RT has its own version (`rt-X.Y.Z` tags); every release also names the neXt-Ray version it is based on and the
 modpack it was tested with. 0.x: work in progress, settings and defaults may change between versions.
 
+## rt-0.3.0 — based on neXt-Ray 0.2.2, tested on G.A.M.M.A. 0.9.5
+
+DLSS Ray Reconstruction, NVIDIA DLSS Frame Generation and Reflex; hands and weapon get their own ray traced shadows;
+faster scene update.
+
+**DLSS Ray Reconstruction**
+- `rt_rr 1` (with DLSS as the upscaler): DLSS-RR in place of DLSS Super Resolution. The RT passes hand it raw signals
+  (no NRD, no own temporal or spatial filters), guide buffers come from the G-buffer (diffuse and specular albedo,
+  normals, roughness), at least 32 jitter phases, white-noise sampling in sun and light shadows, AO and reflections
+  (an 8x8 Bayer pattern showed as diagonal streaks on the moving weapon). Needs `nvngx_dlssd.dll`.
+- Under RR the rays are traced at the render resolution, always: RR needs an independent sample in every pixel
+  (DLSS-RR integration guide, "Sampling and Noise"). Half-resolution GI/AO stretched over 2x2 pixels was correlated
+  noise RR could not tell from detail; pre-filtering it washed the image out. `rt_rr_full 0` is left for debugging
+  only and is out of the settings page.
+
+**Frame generation and latency (NVIDIA)**
+- NVIDIA DLSS Frame Generation as a third frame generation backend (`r4_framegen dlss`), on NVIDIA Streamline 2.14.16
+  in manual hooking mode: D3D12 and DXGI stay the system's, `sl.interposer.dll` is loaded at run time after its NVIDIA
+  signature check. Up to 5 generated frames per rendered one on RTX 50 (`r4_dlssg_frames 1..5`, x2..x6), dynamic
+  multi frame generation up to the refresh rate (`r4_dlssg_dynamic 1`). Off in menus and while loading.
+- NVIDIA Reflex: `r4_reflex off/on/boost`, on by default, with DLSS Frame Generation (at least On) and on its own
+  without frame generation. `r__framelimit` runs in Reflex's frame limiter (even frame times) instead of the engine's
+  busy-wait.
+- Video options: "NVIDIA DLSS Frame Generation" in the frame generation list, its frames and dynamic rows, "NVIDIA
+  Reflex"; Russian strings for the whole frame generation block (they were missing).
+
+**Hands and weapon**
+- The first-person models are in the RT scene for their own shadow rays only (`rt_hud_shadows`): a HUD pixel checks
+  the world from the eye (a barrel poking through a close wall is not shadowed) and its own model from its point on
+  it, so hands and weapon shadow themselves from the sun and lamps. Fire light no longer shines through the hand.
+- Screen Space Shaders' screen-space shadows (sun and lamps) are not run while RT sun / lamp shadows run: their
+  history was dropped almost every frame on the HUD and on moving grass and flickered.
+- The SSFX previous-position buffer is refreshed while SSFX screen-space shadows run (with AO, IL and SSR all replaced
+  by RT nothing refreshed it, and the light of fires flickered on the weapon).
+- `rt_debug_view 13`: which G-buffer pixels the RT passes treat as HUD.
+
+**Performance**
+- GPU time of every RT pass (`rt_stats`, `stat_gpu_passes`).
+- Skinned BLAS builds packed side by side in the scratch buffer (scene update 2.1 -> 0.6 ms in the test scene).
+- One shared primary ray per pixel for sun shadows, RTAO and the GI gather (`rt_primary_shared`).
+- RTAO with 1 ray per pixel by default (`rt_ao_rays`); `rt_wind_rebuild` for full rebuilds of the wind BLAS.
+
 ## rt-0.2.0 — based on neXt-Ray 0.2.2, tested on G.A.M.M.A. 0.9.5
 
 RT is now on by default, has an in-game settings page and covers fog, foliage and coloured indirect light.

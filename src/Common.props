@@ -68,6 +68,18 @@
       <DelayLoadDLLs>libxess.dll;libxess_fg.dll;libxell.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
     </Link>
   </ItemDefinitionGroup>
+  <!-- NVIDIA Streamline SDK headers (DX12 renderer: DLSS frame generation, r4_framegen dlss): sl.interposer.dll is loaded at
+       run time (manual hooking), nothing is linked -->
+  <PropertyGroup>
+    <xrSlSdkDir>$(xr3rdPartyDir)NVIDIA-Streamline\</xrSlSdkDir>
+    <xrSlSdk Condition="Exists('$(xrSlSdkDir)include\sl.h')">true</xrSlSdk>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(xrSlSdk)'=='true' And '$(MSBuildProjectName)'=='xrRender_R5'">
+    <ClCompile>
+      <PreprocessorDefinitions>XR_SL_SDK;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(xrSlSdkDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <!-- NVIDIA NRD SDK (DX12 ray tracing denoiser): static library built from sdk/NRD submodule -->
   <PropertyGroup>
     <xrNrdDir>$(xrSdkDir)NRD\</xrNrdDir>

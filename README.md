@@ -5,8 +5,8 @@ into the DX12 renderer of the [neXt-Ray engine](https://github.com/Ozicom23/next
 game (and of GAMMA's shader mods: Screen Space Shaders, Atmospherics) stays as it is; ray traced passes replace the
 effects that screen-space and shadow-map techniques can't do well.
 
-> **Version:** `rt-0.2.0`, based on neXt-Ray 0.2.2 ([changelog](CHANGELOG.md)). The game log and crash reports show it
-> (`neXt-Ray RT 0.2.0 (based on neXt-Ray 0.2.2)`).
+> **Version:** `rt-0.3.0`, based on neXt-Ray 0.2.2 ([changelog](CHANGELOG.md)). The game log and crash reports show it
+> (`neXt-Ray RT 0.3.0 (based on neXt-Ray 0.2.2)`).
 >
 > **Status: work in progress.** No binary release yet. Expect visual issues and changing defaults. RT is on by default on GPUs with
 > DXR 1.1 (`rt_enable 0` turns it off). Only the DX12 exe (`AnomalyDX12AVX.exe`) has it.
@@ -26,11 +26,24 @@ All passes use DXR 1.1 inline ray queries in compute shaders (`cs_6_6`); no ray 
 | Scene | `rt_trees`, `rt_grass`, `rt_dyn` | Level geometry, trees with SSS wind (BLAS refit), grass instances with wind shear, dynamic objects, GPU-skinned NPCs and mutants |
 | Sun shadows | `rt_sun`, `rt_sun_soft` | 1 ray per pixel with the sun's cone, denoised by NVIDIA NRD SIGMA; the shadow cascades are not drawn |
 | Local light shadows | `rt_lights` | Shadows of spot and point lights instead of their shadow maps, soft with history |
+| Hands and weapon | `rt_hud_shadows` | The first-person models are in the RT scene for their own shadow rays only: hands and weapon shadow themselves from the sun and lamps. Screen Space Shaders' screen-space shadows step aside while RT shadows run |
 | Ambient occlusion | `rt_ao` | Replaces SSS AO |
 | Reflections | `rt_refl`, `rt_refl_water` | Glossy world/weapon reflections and water, replacing SSR |
-| Indirect diffuse | `rt_gi`, `rt_gi_pixel` | One ray per pixel (half resolution by default) shaded from an NVIDIA SHaRC world-space radiance cache, denoised by NVIDIA NRD REBLUR. DDGI probes (two camera cascades) as fallback and for reflection hits. Misses read the visible sky; colour bleeding, bounce strength and contrast are adjustable |
+| Indirect diffuse | `rt_gi`, `rt_gi_pixel` | One ray per pixel (half resolution with the NRD denoisers, render resolution under DLSS Ray Reconstruction) shaded from an NVIDIA SHaRC world-space radiance cache, denoised by NVIDIA NRD REBLUR. DDGI probes (two camera cascades) as fallback and for reflection hits. Misses read the visible sky; colour bleeding, bounce strength and contrast are adjustable |
 | Foliage | `rt_foliage_trans` | Leaves and grass let part of the sun through (canopy shadows are not solid) |
 | Fog and sun shafts | `rt_fog`, `rt_sun_vol`, `rt_fog_lights` | The weather's fog lit by the sun through a ray traced visibility grid, by the visible sky and by lamps, fires and the torch; own density from the weather's visibility |
+
+**Denoising:** with DLSS as the upscaler, **DLSS Ray Reconstruction** (`rt_rr 1`) denoises and upscales the lit
+frame in one pass: the RT passes hand it raw, independent per-pixel samples at the render resolution (as NVIDIA's
+DLSS-RR integration guide requires) together with guide buffers from the G-buffer. Without RR (other upscalers or
+`rt_rr 0`) the NVIDIA NRD denoisers and the passes' own filters run.
+
+**Frame generation and latency (DX12, NVIDIA):** `r4_framegen dlss` turns on **NVIDIA DLSS Frame Generation**
+through NVIDIA Streamline, up to 5 generated frames per rendered one on RTX 50 (`r4_dlssg_frames 1..5`, x2..x6) or
+dynamic (`r4_dlssg_dynamic 1`). **NVIDIA Reflex** (`r4_reflex off/on/boost`, on by default) runs with it and on its own
+without frame generation; `r__framelimit` then runs in Reflex's limiter. Both are in the game's video options. Turning
+Streamline on or off (DLSS frame generation, Reflex off/on) takes a restart of the game. FSR and XeSS frame generation
+are unchanged.
 
 Useful commands: `rt_stats` (scene and GPU time of every pass to the log), `rt_debug_view <n>` (debug views),
 `rt_reload_shaders` (recompile the RT shaders without restarting), `rt_gi_pixel_half 0/1`, `rt_gi_pixel_denoiser 0/1`.
@@ -40,8 +53,8 @@ All `rt_*` commands are listed in `src/Layers/xrRender/xrRender_console.cpp`.
 "Ray tracing (RT)" section with the main settings; hovering over a setting shows what it does, its default and its
 console command (English and Russian). Changes apply at once and are saved in `user.ltx`.
 
-Requirements: G.A.M.M.A. 0.9.5 (see the warning above), a GPU with DXR 1.1, Shader Model 6.6 and native 16-bit types, Windows 10/11. Developed and tested on an
-NVIDIA RTX 5060 (8 GB) only.
+Requirements: G.A.M.M.A. 0.9.5 (see the warning above), a GPU with DXR 1.1, Shader Model 6.6 and native 16-bit types, Windows 10/11. DLSS Ray Reconstruction, DLSS Frame Generation and Reflex need an NVIDIA RTX GPU (frame
+generation: RTX 40/50 and Hardware-accelerated GPU scheduling). Developed and tested on an NVIDIA RTX 5060 (8 GB) only.
 
 ## Building
 
@@ -67,7 +80,15 @@ On top of a working neXt-Ray install (see below):
 - `dxcompiler.dll` and `dxil.dll` from the [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler)
   into `Anomaly\bin`.
 - `gamedata/scripts/rtx_settings_mcm.script` and `gamedata/configs/text/{eng,rus}/ui_st_rtx_settings.xml` into
-  `Anomaly\gamedata` (or a mod folder) for the in-game settings page.
+  `Anomaly\gamedata` (or a mod folder) for the in-game settings page; `gamedata/scripts/ui_options_modded_exes.script`
+  and `gamedata/configs/text/{eng,rus}/ui_mm_modded_exes.xml` for the frame generation and Reflex rows of the video
+  options.
+- DLSS Ray Reconstruction: `nvngx_dlssd.dll` (NVIDIA-signed, from the
+  [NVIDIA DLSS SDK](https://github.com/NVIDIA/DLSS) release) into `Anomaly\bin`.
+- DLSS Frame Generation and Reflex: `sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`,
+  `sl.pcl.dll` and `nvngx_dlssg.dll` from the production `bin/x64` of the
+  [NVIDIA Streamline](https://github.com/NVIDIA-RTX/Streamline/releases) 2.14.16 release into `Anomaly\bin`. The engine
+  loads `sl.interposer.dll` only after checking its NVIDIA signature.
 
 ## Credits and sources
 
@@ -92,11 +113,15 @@ Third-party SDKs and references:
 - Majercik et al., *Scaling Probe-Based Real-Time Dynamic Global Illumination for Production* (JCGT 2021) for the DDGI
   probes.
 - NVIDIA's SHaRC integration guide and *Real-Time Path Tracing in Games* whitepaper for the radiance cache setup.
+- [NVIDIA DLSS SDK](https://github.com/NVIDIA/DLSS) (Ray Reconstruction) and its DLSS-RR integration guide.
+- [NVIDIA Streamline](https://github.com/NVIDIA-RTX/Streamline) 2.14.16 (DLSS Frame Generation, Reflex, PC Latency):
+  headers in `src/3rd party/NVIDIA-Streamline` under the MIT license; the runtime is NVIDIA's.
 
 ## License
 
 The X-Ray engine source is GSC Game World's, under its [license](License.txt): **non-commercial use only**. This fork
-follows the same terms. Third-party code keeps its own license (`src/3rd party`, `sdk/NRD`, `sdk/SHARC`).
+follows the same terms. Third-party code keeps its own license (`src/3rd party`, `sdk/NRD`, `sdk/SHARC`;
+NVIDIA Streamline headers: MIT).
 
 This software contains source code provided by NVIDIA Corporation.
 

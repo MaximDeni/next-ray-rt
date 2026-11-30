@@ -385,6 +385,11 @@ function on_xml_read()
 					if avail and string.find(avail, "xess", 1, true) then
 						table.insert(framegen_content, {"xess", "framegen_xess"})
 					end
+					-- NVIDIA DLSS Frame Generation (Streamline): where DLSS runs and the exe has its commands
+					local dlssg = get_console():get_string("r4_dlssg_frames") and avail and string.find(avail, "dlss", 1, true)
+					if dlssg then
+						table.insert(framegen_content, {"dlss", "framegen_dlss"})
+					end
 					local at = #rows + 1
 					for i, row in ipairs(rows) do
 						if row.id == "perf_overlay" then
@@ -399,6 +404,45 @@ function on_xml_read()
 						cmd          = "r4_framegen",
 						content      = framegen_content,
 						vid          = true,
+						precondition = for_r4,
+					})
+					-- DLSS Frame Generation: generated frames per rendered one (x2..x6, capped by the GPU) and the dynamic mode
+					if dlssg then
+						table.insert(rows, at + 1, {
+							id           = "dlssg_frames",
+							type         = "track",
+							val          = 2,
+							cmd          = "r4_dlssg_frames",
+							min          = 1,
+							max          = 5,
+							step         = 1,
+							precondition = for_r4,
+						})
+						table.insert(rows, at + 2, {
+							id           = "dlssg_dynamic",
+							type         = "list",
+							val          = 0,
+							cmd          = "r4_dlssg_dynamic",
+							content      = {{"0", "dlssg_dynamic_off"}, {"1", "dlssg_dynamic_on"}},
+							precondition = for_r4,
+						})
+					end
+				end
+				-- NVIDIA Reflex: where DLSS runs and the exe has the command; with or without frame generation
+				if get_console():get_string("r4_reflex") and avail and string.find(avail, "dlss", 1, true) then
+					local at = #rows + 1
+					for i, row in ipairs(rows) do
+						if row.id == "perf_overlay" then
+							at = i
+							break
+						end
+					end
+					table.insert(rows, at, {
+						id           = "reflex",
+						type         = "list",
+						val          = 0,
+						cmd          = "r4_reflex",
+						content      = {{"off", "reflex_off"}, {"on", "reflex_on"}, {"boost", "reflex_boost"}},
 						precondition = for_r4,
 					})
 				end
@@ -432,7 +476,7 @@ function on_xml_read()
 					})
 				end
 				local in_basic = {upscaler = true, upscaler_quality = true, dlss_preset = true, fsr_sharpness = true, framegen = true,
-					hdr_output = true, hdr_brightness = true}
+					dlssg_frames = true, dlssg_dynamic = true, reflex = true, hdr_output = true, hdr_brightness = true}
 				-- Before GAMMA's lighting button, the page's last row: its row is shorter than the button, the next row
 				-- drawn over it
 				local basic_idx = #basic.gr + 1

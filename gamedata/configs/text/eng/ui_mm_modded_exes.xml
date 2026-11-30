@@ -41,7 +41,7 @@
 		<text>Frame Generation</text>
 	</string>
 	<string id="ui_mm_video_basic_framegen_desc">
-		<text>DX12 only. Shows a generated frame between every two rendered frames, so motion looks smoother at the cost of slightly more input lag. Works with any upscaler, which must be on. AMD FSR works on any GPU. Intel XeSS needs Shader Model 6.4 and adds Intel XeLL latency reduction. Works best at 45 rendered fps or more. (r4_framegen)</text>
+		<text>DX12 only. Shows a generated frame between every two rendered frames, so motion looks smoother at the cost of slightly more input lag. Works with any upscaler, which must be on. AMD FSR works on any GPU. Intel XeSS needs Shader Model 6.4 and adds Intel XeLL latency reduction. NVIDIA DLSS Frame Generation needs an RTX 40/50 GPU and Hardware-accelerated GPU scheduling, adds NVIDIA Reflex and generates up to 5 frames (RTX 50); switching it on or off takes a restart of the game. Works best at 45 rendered fps or more. (r4_framegen)</text>
 	</string>
 	<string id="ui_mm_video_basic_hdr_output">
 		<text>HDR</text>
@@ -1790,5 +1790,41 @@
 	</string>
 	<string id="ui_mm_lst_renderer_r4_dx12">
 		<text>DX12</text>
+	</string>
+	<string id="ui_mm_lst_framegen_dlss">
+		<text>NVIDIA DLSS Frame Generation</text>
+	</string>
+	<string id="ui_mm_video_basic_dlssg_frames">
+		<text>DLSS Frame Generation: frames</text>
+	</string>
+	<string id="ui_mm_video_basic_dlssg_frames_desc">
+		<text>Generated frames per rendered frame: 1 is x2, 5 is x6. Capped by the GPU: up to x2 on RTX 40, up to x6 on RTX 50 (multi frame generation). Applies at once. (r4_dlssg_frames)</text>
+	</string>
+	<string id="ui_mm_video_basic_dlssg_dynamic">
+		<text>DLSS Frame Generation: dynamic</text>
+	</string>
+	<string id="ui_mm_video_basic_dlssg_dynamic_desc">
+		<text>The driver picks the number of generated frames to match the display's refresh rate (RTX 50, recent drivers); the frames setting is then ignored. (r4_dlssg_dynamic)</text>
+	</string>
+	<string id="ui_mm_lst_dlssg_dynamic_off">
+		<text>Off</text>
+	</string>
+	<string id="ui_mm_lst_dlssg_dynamic_on">
+		<text>On</text>
+	</string>
+	<string id="ui_mm_video_basic_reflex">
+		<text>NVIDIA Reflex</text>
+	</string>
+	<string id="ui_mm_video_basic_reflex_desc">
+		<text>DX12, NVIDIA GPUs. Lowers input latency when the GPU is the limit: the driver starts each frame just in time, with no frames queued. On + Boost also keeps the GPU clocks up. Always on with DLSS Frame Generation. The frame limit (r__framelimit) then runs in the driver. Turning it on from Off, or off, takes a restart of the game. (r4_reflex)</text>
+	</string>
+	<string id="ui_mm_lst_reflex_off">
+		<text>Off</text>
+	</string>
+	<string id="ui_mm_lst_reflex_on">
+		<text>On</text>
+	</string>
+	<string id="ui_mm_lst_reflex_boost">
+		<text>On + Boost</text>
 	</string>
 </string_table>

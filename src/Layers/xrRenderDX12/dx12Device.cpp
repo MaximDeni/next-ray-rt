@@ -3,6 +3,7 @@
 #pragma hdrstop
 
 #include "dx12Internal.h"
+#include "../xrRenderPC_R4/r4_dlssg.h"
 #include <D3DCompiler.h>
 
 #pragma comment(lib, "d3d12.lib")
@@ -948,7 +949,9 @@ Device* Device::Create(IDXGIAdapter1* adapter, bool debug_layer)
 
 	D3D12_COMMAND_QUEUE_DESC qd = {};
 	qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-	if (FAILED(d3d->CreateCommandQueue(&qd, IID_PPV_ARGS(&device->m_queue))))
+	// DLSS frame generation (r4_framegen dlss): Streamline goes up on the device, the queue comes through its proxy
+	if (!dlssg::device_created(d3d, adapter, qd, &device->m_queue) &&
+	    FAILED(d3d->CreateCommandQueue(&qd, IID_PPV_ARGS(&device->m_queue))))
 	{
 		Msg("! D3D12: can't create the command queue");
 		return nullptr;
@@ -1147,6 +1150,7 @@ Device::~Device()
 		d.fence->Release();
 	if (d.fence_event)
 		CloseHandle(d.fence_event);
+	dlssg::device_destroyed(); // slShutdown before the device goes
 	if (m_queue)
 		m_queue->Release();
 	if (d.adapter)

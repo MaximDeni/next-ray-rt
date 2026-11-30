@@ -504,7 +504,7 @@ void CRender::render_lights(light_Package& LP)
 		//		accumulate them
 #ifdef USE_DX12
 		// RTX: the shadowed lights rt_lights takes get shadow rays instead of shadow maps (r4_rtx)
-		rtx::light_shadows(LP.v_shadowed, u32(LP.v_point.size()), u32(LP.v_spot.size()));
+		{ PIX_EVENT(rtx_light_shadows); rtx::light_shadows(LP.v_shadowed, u32(LP.v_point.size()), u32(LP.v_spot.size())); }
 #endif
 #ifdef USE_DX11
 		// Lamps that don't move (their static geometry is kept): the spatial queries of their dynamic objects in
@@ -672,7 +672,7 @@ void CRender::render_lights(light_Package& LP)
 					Target->smap_keep_bind(L);
 #endif
 #ifdef USE_DX12
-					rtx::light_trace(L); // RTX: its shadow rays into the shared mask, right before the accumulation
+					{ PIX_EVENT(rtx_light_trace); rtx::light_trace(L); } // RTX: its shadow rays into the shared mask, right before the accumulation
 					vrs::begin();
 #endif
 					Target->accum_spot(L);
