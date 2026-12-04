@@ -131,6 +131,7 @@ SPass* CResourceManager::_CreatePass(const SPass& proto)
 	P->M						=	proto.M;
 #endif
 	P->C = proto.C;
+	P->rtx_particle_class = proto.rtx_particle_class; // RTX: the R4/DX12 build creates passes here, not in xrRender
 
 	v_passes.push_back(P);
 	return v_passes.back();
@@ -651,7 +652,8 @@ SPS* CResourceManager::_CreatePS(LPCSTR _name)
 #ifdef USE_DX12
 		// RTX: the SSS water shaders are top level files (not #included), so they're patched here, not in the includer
 		xr_string rtx_patched;
-		if (rtx::patch_water_shader(source.c_str(), src, src_size, rtx_patched))
+		if (rtx::patch_water_shader(source.c_str(), src, src_size, rtx_patched) ||
+		    rtx::patch_particle_shader(source.c_str(), src, src_size, rtx_patched))
 		{
 			src = rtx_patched.c_str();
 			src_size = u32(rtx_patched.size());

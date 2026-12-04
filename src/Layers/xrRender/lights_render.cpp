@@ -503,8 +503,8 @@ void CRender::render_lights(light_Package& LP)
 		//	if (left_some_lights_that_doesn't cast shadows)
 		//		accumulate them
 #ifdef USE_DX12
-		// RTX: the shadowed lights rt_lights takes get shadow rays instead of shadow maps (r4_rtx)
-		{ PIX_EVENT(rtx_light_shadows); rtx::light_shadows(LP.v_shadowed, u32(LP.v_point.size()), u32(LP.v_spot.size())); }
+		// RTX: shadowed and unshadowed lights rt_lights takes get RT shadow rays (r4_rtx)
+		{ PIX_EVENT(rtx_light_shadows); rtx::light_shadows(LP.v_shadowed, LP.v_point, LP.v_spot); }
 #endif
 #ifdef USE_DX11
 		// Lamps that don't move (their static geometry is kept): the spatial queries of their dynamic objects in
@@ -535,7 +535,7 @@ void CRender::render_lights(light_Package& LP)
 					bool any_raster = false;
 					const u16 group = LP.v_shadowed.back()->vis.smap_ID;
 					for (auto it = LP.v_shadowed.rbegin(); it != LP.v_shadowed.rend() && (*it)->vis.smap_ID == group; ++it)
-						if (!rtx::light_skip_smap(*it))
+						if (!rtx::light_skip_smap(*it) && !rtx::light_covered_by_restir(*it))
 						{
 							any_raster = true;
 							break;
@@ -559,9 +559,9 @@ void CRender::render_lights(light_Package& LP)
 					L->m_smap_keep_srv = nullptr; // set below when its kept shadow map is used this frame
 #endif
 #ifdef USE_DX12
-					if (rtx::light_skip_smap(L))
+					if (rtx::light_skip_smap(L) || rtx::light_covered_by_restir(L))
 					{
-						// RTX: its ray traced mask replaces the shadow map: nothing to draw, only the accumulation
+						// RTX: ray traced mask or ReSTIR DI replaces the shadow map: skip raster shadow draw
 						L->X.S.transluent = FALSE;
 						L_spot_s.push_back(L);
 						continue;
@@ -672,14 +672,18 @@ void CRender::render_lights(light_Package& LP)
 					Target->smap_keep_bind(L);
 #endif
 #ifdef USE_DX12
-					{ PIX_EVENT(rtx_light_trace); rtx::light_trace(L); } // RTX: its shadow rays into the shared mask, right before the accumulation
-					vrs::begin();
-#endif
+					if (!rtx::light_covered_by_restir(L))
+					{
+						{ PIX_EVENT(rtx_light_trace); rtx::light_trace(L); } // RTX: its shadow rays into the shared mask, right before the accumulation
+						vrs::begin();
+						Target->accum_spot(L);
+						vrs::end();
+						render_indirect(L);
+					}
+#else
 					Target->accum_spot(L);
-#ifdef USE_DX12
-					vrs::end();
-#endif
 					render_indirect(L);
+#endif
 					if (L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
 					{
 #ifdef USE_DX11
@@ -725,11 +729,16 @@ void CRender::render_lights(light_Package& LP)
 			{
 				for (light* L : LP.v_point)
 				{
+#ifdef USE_DX12
+					if (rtx::light_covered_by_restir(L))
+						continue;
+#endif
 					L->vis_update();
 					if (!L->vis.visible)
 						continue;
 
 #ifdef USE_DX12
+					{ PIX_EVENT(rtx_light_trace); rtx::light_trace(L); } // RTX: shadow rays for unshadowed point light
 					vrs::begin();
 #endif
 					Target->accum_point(L);
@@ -751,11 +760,16 @@ void CRender::render_lights(light_Package& LP)
 			{
 				for (light* L : LP.v_spot)
 				{
+#ifdef USE_DX12
+					if (rtx::light_covered_by_restir(L))
+						continue;
+#endif
 					L->vis_update();
 					if (!L->vis.visible)
 						continue;
 
 #ifdef USE_DX12
+					{ PIX_EVENT(rtx_light_trace); rtx::light_trace(L); } // RTX: shadow rays for unshadowed spot light
 					vrs::begin();
 #endif
 					Target->accum_spot(L);
@@ -783,6 +797,9 @@ void CRender::render_lights(light_Package& LP)
 void CRender::render_indirect(light* L)
 {
 	if (!ps_r2_ls_flags.test(R2FLAG_GI)) return;
+#ifdef USE_DX12
+	if (ps_rtx_legacy_gate && rtx::gi_will_run()) return;
+#endif
 
 	light LIGEN;
 	LIGEN.set_type(IRender_Light::REFLECTED);

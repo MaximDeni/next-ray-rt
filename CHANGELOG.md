@@ -3,6 +3,38 @@
 neXt-Ray RT has its own version (`rt-X.Y.Z` tags); every release also names the neXt-Ray version it is based on and the
 modpack it was tested with. 0.x: work in progress, settings and defaults may change between versions.
 
+## rt-0.4.0 — based on neXt-Ray 0.2.2, tested on G.A.M.M.A. 0.9.5
+
+Surface materials (roughness and metal) for RT, ReSTIR direct lighting from lamps and glowing surfaces, RT-lit smoke,
+particles and rain, RT light for hands and weapon, a lighting studio for colour grading.
+
+**Materials**
+- Surface classes from the textures and collision materials (`rt_mat_classes`, `rt_mat_detail`): roughness and metal
+  shared by RT reflections, GI hits and GAMMA's sun and lamp highlights. Metal is approximated by recipe without new
+  textures (`rt_mat_metal`, `rt_mat_metal_hud`); rules in `gamedata/configs/rtx/rt_materials.ltx`.
+- Global sliders: `rt_mat_rough_bias/contrast`, `rt_mat_metal_bias/contrast`, `rt_mat_hud_metal_bias/contrast`.
+- F8 material editor (`rt_mat_edit`): point at a surface, adjust its roughness and metal per texture, 2D texture view,
+  gloss histogram, problem notes; player marks are saved to `logs\rt_materials_user.ltx`.
+
+**Lighting**
+- One light buffer with a GPU world light grid (`rt_lights_grid`); ReSTIR DI for direct light from lamps
+  (`rt_restir_di`, `rt_restir_candidates`, `rt_restir_spatial`, `rt_restir_spatial_bias`: 0 Balanced, 1 Ultra).
+- Emissive surfaces light the scene as area lights (`rt_emissive`, `rt_emissive_lights`) and show in reflections and GI.
+- RT shadows for lamps that had none (`rt_lights_unshadowed`).
+- Hands and weapon get indirect light from DDGI and SHaRC (`rt_gi_hud`); rough reflections and interiors from the GI
+  caches and RT sky visibility (`rt_refl_rough_rt`).
+- Sky in GI: CIE sky model (`rt_gi_sky_cie`) or the probe sky (`rt_gi_probe_sky`); fog haze (`rt_fog_haze`).
+- Screen-space HDAO/SSAO, `r2_gi`, sun shafts and fog scattering are skipped while their RT versions run.
+
+**Particles and rain**
+- Smoke, particles and rain streaks are lit by the RT sun, sky, DDGI, lamps and the torch (`rt_particles`,
+  `rt_particles_lit`, `rt_rain_lit`, `rt_particles_lights`, `rt_particles_gain`); 4π phase on smoke, no double fog.
+- RT rain exposure in place of the rain shadow map (`rt_rain`).
+
+**Lighting studio**
+- Colour grading in the final combine (`rt_ls`): exposure, tonemapper (GAMMA / AgX / PBR Neutral), contrast,
+  saturation, white balance, display curve. In-game panel (Numpad 9) with weather and time preview, presets per
+  weather and hour with autosave. Defaults reproduce GAMMA's tonemap.
 ## rt-0.3.0 — based on neXt-Ray 0.2.2, tested on G.A.M.M.A. 0.9.5
 
 DLSS Ray Reconstruction, NVIDIA DLSS Frame Generation and Reflex; hands and weapon get their own ray traced shadows;

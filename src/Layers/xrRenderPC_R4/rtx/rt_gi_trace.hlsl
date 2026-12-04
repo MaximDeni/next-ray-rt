@@ -69,7 +69,7 @@ void main(uint3 id : SV_DispatchThreadID)
 		if (!rt_alpha_pass(c_inst, c_geom, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
 			continue;
 		GeomInfo cg;
-		if (rt_lookup_geom(c_inst, c_geom, cg) && (cg.flags & (kGeomAlphaTest | kGeomTwoSided)) == (kGeomAlphaTest | kGeomTwoSided))
+		if (rt_lookup_geom(c_inst, c_geom, cg) && rt_is_foliage(cg.flags)) // RTX: semantic foliage, not every two-sided tree instance
 		{
 			if (fixed_ray)
 				continue;
@@ -90,6 +90,7 @@ void main(uint3 id : SV_DispatchThreadID)
 		HitSurface surf;
 		const bool has_mat = rt_hit_surface(q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex(),
 		                                    q.CommittedTriangleBarycentrics(), q.CommittedObjectToWorld3x4(), dir, surf);
+		rt_gi_material(surf);
 		const bool front = q.CommittedTriangleFrontFace();
 		if (!front && (surf.flags & kGeomTwoSided) == 0u)
 		{
@@ -116,7 +117,8 @@ void main(uint3 id : SV_DispatchThreadID)
 	}
 	else
 	{
-		radiance = rt_sky_probe_radiance(dir);
+		// RTX: rt_gi_probe_sky 1 = the same visible sky as the per-pixel GI (rt_gip_common rt_gi_sky_miss)
+		radiance = ((g_probe_sky_vis != 0u) ? rt_sky_visible(dir, 5.0f, 1.0f) : rt_sky_probe_radiance(dir)) * rt_sky_cie_weight(dir);
 		dist = g_max_ray_dist;
 	}
 

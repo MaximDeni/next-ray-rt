@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<!-- RTX: the F8 material editor (rtx_mat_edit.script). Coordinates in the 1024x768 UI space; the panel sits on
+     the right so the selected surface stays visible (drag it by the title). Controls follow the MCM templates of GAMMA UI;
+     the script places the slider rows and the histogram bars itself. -->
+<w>
+	<panel x="604" y="16" width="410" height="736">
+		<frame x="0" y="0" width="410" height="736" stretch="1">
+			<texture>ui_item_picker_frame</texture>
+		</frame>
+		<drag x="0" y="0" width="410" height="36" stretch="1">
+			<texture a="90" r="0" g="0" b="0">ui_item_picker_frame_back</texture>
+		</drag>
+	</panel>
+
+	<title x="16" y="8" width="378" height="24" stretch="1">
+		<text complex_mode="1" r="250" g="250" b="250" align="l" vert_align="c" font="letterica18"/>
+	</title>
+	<info x="16" y="36" width="378" height="22" stretch="1">
+		<text complex_mode="1" r="170" g="170" b="170" align="l" vert_align="c" font="letterica16"/>
+	</info>
+
+	<btn_tab_world x="16" y="62" width="186" height="28" stretch="1">
+		<text align="c" font="letterica16">ui_rtx_me_tab_world</text>
+		<texture>ui_button_ordinary</texture>
+	</btn_tab_world>
+	<btn_tab_hud x="208" y="62" width="186" height="28" stretch="1">
+		<text align="c" font="letterica16">ui_rtx_me_tab_hud</text>
+		<texture>ui_button_ordinary</texture>
+	</btn_tab_hud>
+
+	<cap_part x="16" y="96" width="120" height="24" stretch="1">
+		<text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">ui_rtx_me_part</text>
+	</cap_part>
+	<part x="136" y="98" width="258" height="9020" stretch="1" list_length="10">
+		<list_font r="170" g="170" b="170" font="letterica16"/>
+		<text_color>
+			<e r="170" g="170" b="170"/>
+			<d r="70" g="70" b="70"/>
+		</text_color>
+	</part>
+
+	<header x="16" y="0" width="378" height="22" stretch="1">
+		<text complex_mode="1" r="230" g="200" b="120" align="l" vert_align="c" font="letterica18"/>
+	</header>
+	<hist_back x="16" y="150" width="378" height="36" stretch="1">
+		<texture a="140" r="0" g="0" b="0">ui_item_picker_frame_back</texture>
+	</hist_back>
+	<hist_bar x="0" y="0" width="20" height="2" stretch="1">
+		<texture>ui_inGame2_Patroni_HUD_gold_bar</texture>
+	</hist_bar>
+	<hist_mark x="0" y="0" width="2" height="36" stretch="1">
+		<texture>ui_inGame2_Patroni_HUD_blue_bar</texture>
+	</hist_mark>
+	<hist_text x="16" y="186" width="378" height="18" stretch="1">
+		<text complex_mode="1" r="150" g="150" b="150" align="l" vert_align="c" font="letterica16"/>
+	</hist_text>
+
+	<cap x="16" y="0" width="170" height="24" stretch="1">
+		<text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c"/>
+	</cap>
+	<track x="186" y="5" width="160" height="16" stretch="1" step="0.01"/>
+	<track_value x="350" y="0" width="48" height="24" stretch="1">
+		<text complex_mode="1" r="200" g="200" b="250" align="c" vert_align="c" font="letterica16"/>
+	</track_value>
+
+	<cap_recipe x="16" y="380" width="120" height="24" stretch="1">
+		<text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">ui_rtx_me_recipe</text>
+	</cap_recipe>
+	<recipe x="136" y="382" width="258" height="9020" stretch="1" list_length="8">
+		<list_font r="170" g="170" b="170" font="letterica16"/>
+		<text_color>
+			<e r="170" g="170" b="170"/>
+			<d r="70" g="70" b="70"/>
+		</text_color>
+	</recipe>
+
+	<check x="0" y="0" width="35" height="30" stretch="1">
+		<texture>ui_inGame2_checkbox</texture>
+	</check>
+	<check_cap x="0" y="0" width="92" height="26" stretch="1">
+		<text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c"/>
+	</check_cap>
+
+	<btn x="0" y="0" width="186" height="30" stretch="1">
+		<text align="c" font="letterica16"/>
+		<texture>ui_button_ordinary</texture>
+	</btn>
+	<btn3 x="0" y="0" width="122" height="30" stretch="1">
+		<text align="c" font="letterica16"/>
+		<texture>ui_button_ordinary</texture>
+	</btn3>
+
+	<!-- RTX: the problem note: a category and a comment, written into the report line -->
+	<note_cat x="16" y="622" width="130" height="9020" stretch="1" list_length="7">
+		<list_font r="170" g="170" b="170" font="letterica16"/>
+		<text_color>
+			<e r="170" g="170" b="170"/>
+			<d r="70" g="70" b="70"/>
+		</text_color>
+	</note_cat>
+	<note_text x="152" y="618" width="242" height="28" stretch="1">
+		<text x="5" r="220" g="220" b="220" font="letterica16" vert_align="c" align="l"/>
+		<texture>ui_inGame2_edit_box_2</texture>
+	</note_text>
+
+	<!-- RTX: the 2D view of the texture (its own panel: drag by the title, resize by the corner, collapse) -->
+	<pv x="16" y="26" width="240" height="330">
+		<frame x="0" y="0" width="240" height="330" stretch="1">
+			<texture>ui_item_picker_frame</texture>
+		</frame>
+	</pv>
+	<pv_title x="10" y="4" width="160" height="22" stretch="1">
+		<text complex_mode="1" r="230" g="200" b="120" align="l" vert_align="c" font="letterica16"/>
+	</pv_title>
+	<pv_btn x="0" y="0" width="56" height="22" stretch="1">
+		<text align="c" font="letterica16"/>
+		<texture>ui_button_ordinary</texture>
+	</pv_btn>
+	<pv_toggle x="0" y="4" width="24" height="22" stretch="1">
+		<text align="c" font="letterica16"/>
+		<texture>ui_button_ordinary</texture>
+	</pv_toggle>
+	<pv_image x="8" y="56" width="224" height="224" stretch="1">
+		<texture>$user$rtx_mat_preview</texture>
+	</pv_image>
+	<pv_handle x="0" y="0" width="12" height="12" stretch="1">
+		<texture>ui_inGame2_Patroni_HUD_gold_bar</texture>
+	</pv_handle>
+</w>

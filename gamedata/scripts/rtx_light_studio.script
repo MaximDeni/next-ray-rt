@@ -1,0 +1,627 @@
+-- RTX: the lighting studio. Numpad 9 (or the overlay menu "RTX > Студия освещения") opens an ImGui window with the
+-- image controls (exposure, tonemapper, contrast, saturation, white balance, a display curve), the light controls (sky
+-- in the GI, overcast gradient, bounce, GI intensity, AO under GI, probe sky source) and the atmosphere (haze, fog
+-- density), plus views of the frame's components and an A/B with the raster.
+-- Presets: appdata\rt_lighting_user.ltx. Layers: [default] for all weathers, [<weather>] for one weather, [<weather>@HH]
+-- keyframes of hours inside it (interpolated through the day). What a layer leaves out comes from the layer below; the
+-- game's weather (Atmospherics or any other) stays the input, our values sit on top. Values ease in on weather changes.
+-- Every value is an engine console variable, so the studio only drives what the renderer already exposes.
+
+local KEY_DEFAULT = DIK_keys.DIK_NUMPAD9
+
+-- name, label, min, max, default, format, section, kind
+local P = {
+	{ "rt_ls_ev", "Экспозиция, EV", -4, 4, 0, "%.2f", "img" },
+	{ "rt_ls_tm", "Тонмаппер", 0, 2, 0, nil, "img", "tm" },
+	{ "rt_ls_white", "Белая точка (GAMMA)", 1, 40, 11.2, "%.1f", "img" },
+	{ "rt_ls_contrast", "Контраст", 0.5, 2, 1, "%.2f", "img" },
+	{ "rt_ls_sat", "Насыщенность", 0, 2, 1, "%.2f", "img" },
+	{ "rt_ls_temp", "Температура (холодно - тепло)", -1, 1, 0, "%.2f", "img" },
+	{ "rt_ls_tint", "Оттенок (зелёный - пурпур)", -1, 1, 0, "%.2f", "img" },
+	{ "rt_gi_sky", "Небо в непрямом свете", 0, 2, 1, "%.2f", "light" },
+	{ "rt_gi_sky_cie", "Пасмурный градиент неба (CIE)", 0, 1, 0, "%.2f", "light" },
+	{ "rt_gi_bounce", "Отскок света", 0, 8, 4, "%.2f", "light" },
+	{ "rt_gi_intensity", "Яркость непрямого света", 0, 3, 1, "%.2f", "light" },
+	{ "rt_ao_gi", "AO под непрямым светом", 0, 1, 0.25, "%.2f", "light" },
+	{ "rt_gi_probe_sky", "Пробы видят то же небо, что и пиксели", 0, 1, 0, nil, "light", "bool" },
+	{ "rt_fog_haze", "Дымка (воздушная перспектива), 1/м", 0, 0.005, 0, "%.4f", "atm" },
+	{ "rt_fog_density", "Плотность тумана погоды", 0, 4, 0.1, "%.2f", "atm" },
+}
+for i = 0, 7 do P[#P + 1] = { "rt_ls_c" .. i, "Кривая " .. i, 0, 1, i / 7, "%.3f", "curve" } end
+local BY = {}
+for _, p in ipairs(P) do BY[p[1]] = p end
+local TM_NAMES = { [0] = "GAMMA (Рейнхард)", "AgX", "Khronos PBR Neutral" }
+
+local function is_int(p) return p[8] == "tm" or p[8] == "bool" end
+
+-------------------------------------------------------------------------------------------------- presets file
+local presets = {} -- presets[section][name] = number
+local function file_path() return getFS():update_path("$app_data_root$", "rt_lighting_user.ltx") end
+
+local function load_presets()
+	presets = {}
+	local f = io.open(file_path(), "r")
+	if not f then return end
+	local sec
+	for line in f:lines() do
+		line = line:gsub("^%s+", ""):gsub("%s+$", "")
+		local s = line:match("^%[(.+)%]$")
+		if s then sec = s; presets[sec] = presets[sec] or {}
+		elseif sec and line ~= "" and line:sub(1, 1) ~= ";" then
+			local k, v = line:match("^([%w_]+)%s*=%s*([%-%d%.eE]+)")
+			if k and BY[k] and tonumber(v) then presets[sec][k] = tonumber(v) end
+		end
+	end
+	f:close()
+end
+
+local function save_presets()
+	local f = io.open(file_path(), "w")
+	if not f then return false end
+	f:write("; RTX lighting studio presets (rtx_light_studio.script). [default], [<weather>], [<weather>@HH]\n")
+	local secs = {}
+	for s in pairs(presets) do secs[#secs + 1] = s end
+	table.sort(secs, function(a, b) if a == "default" then return true elseif b == "default" then return false end return a < b end)
+	for _, s in ipairs(secs) do
+		f:write("\n[" .. s .. "]\n")
+		for _, p in ipairs(P) do
+			local v = presets[s][p[1]]
+			if v then f:write(string.format("%s = %.5f\n", p[1], v)) end
+		end
+	end
+	f:close()
+	return true
+end
+
+-------------------------------------------------------------------------------------------------- resolve
+local function weather_name()
+	local w = level and level.get_weather and level.get_weather() or ""
+	return (w and w ~= "") and w or "unknown"
+end
+
+local preview_hour = nil -- the hour the weather window shows while the weather is paused (the game's clock untouched)
+
+local function day_hours()
+	if preview_hour then return preview_hour end
+	if not level or not level.get_time_hours then return 12 end
+	return level.get_time_hours() + level.get_time_minutes() / 60
+end
+
+-- the hour keyframes of a weather that set this value: interpolate cyclically through the day
+local function hour_value(w, name, h)
+	local keys = {}
+	local prefix = w .. "@"
+	for s, t in pairs(presets) do
+		if s:sub(1, #prefix) == prefix and t[name] then
+			local hh = tonumber(s:sub(#prefix + 1))
+			if hh then keys[#keys + 1] = { h = hh, v = t[name] } end
+		end
+	end
+	if #keys == 0 then return nil end
+	if #keys == 1 then return keys[1].v end
+	table.sort(keys, function(a, b) return a.h < b.h end)
+	local prev, nxt = keys[#keys], keys[1]
+	for i, k in ipairs(keys) do
+		if k.h <= h then prev = k; nxt = keys[i % #keys + 1] end
+	end
+	local span = (nxt.h - prev.h) % 24
+	if span == 0 then return prev.v end
+	local t = ((h - prev.h) % 24) / span
+	return prev.v + (nxt.v - prev.v) * math.min(math.max(t, 0), 1)
+end
+
+-- value and where it came from
+local function resolve(name)
+	local p = BY[name]
+	local v, src = p[5], "заводское"
+	if presets.default and presets.default[name] then v, src = presets.default[name], "общий" end
+	local w = weather_name()
+	if presets[w] and presets[w][name] then v, src = presets[w][name], "погода" end
+	local hv = hour_value(w, name, day_hours())
+	if hv then v, src = hv, "час" end
+	return v, src
+end
+
+-------------------------------------------------------------------------------------------------- applying
+local applied = {} -- what the console holds from us
+local current = {} -- eased values
+local edit = nil -- values of the open studio (applied as they are)
+local studio_open = false
+
+local function send(name, v)
+	local p = BY[name]
+	if is_int(p) then
+		v = math.floor(v + 0.5)
+		if applied[name] == v then return end
+		exec_console_cmd(string.format("%s %d", name, v))
+	else
+		if applied[name] and math.abs(applied[name] - v) < 1e-4 * math.max(1, math.abs(p[4] - p[3])) then return end
+		exec_console_cmd(string.format("%s %.5f", name, v))
+	end
+	applied[name] = v
+end
+
+local last_tick = 0
+local hold_flag = false -- the remote console drives the values itself (rc_hold), presets are not applied
+
+local function tick()
+	if hold_flag then return end
+	local now = time_global()
+	if now - last_tick < 100 then return end
+	local dt = (now - last_tick) / 1000
+	if last_tick == 0 then dt = 100 end
+	last_tick = now
+	local k = math.min(1, dt / 2.0) -- about 2 s to follow a weather or preset change
+	for _, p in ipairs(P) do
+		local name = p[1]
+		local target = edit and edit[name] or resolve(name)
+		local c = current[name]
+		if c == nil or edit or is_int(p) then c = target else c = c + (target - c) * k end
+		current[name] = c
+		send(name, c)
+	end
+end
+
+-------------------------------------------------------------------------------------------------- views
+local VIEWS = { "Итог", "GAMMA целиком", "Прямой свет", "Непрямой", "AO", "Без тумана", "Растр + моя картинка" }
+local view = 1
+local saved_view = nil
+
+-- 1 final, 2 GAMMA as it is (RT and the studio's grading off), 3 direct, 4 indirect, 5 AO, 6 no fog, 7 raster + grading
+local function set_view(v)
+	local c = get_console()
+	if not saved_view then
+		saved_view = { fog = c:get_integer("rt_fog"), dbg = c:get_integer("rt_debug_view"), rt = c:get_integer("rt_enable"), ls = c:get_integer("rt_ls") }
+	end
+	exec_console_cmd("rt_ls_view " .. ((v == 3) and 1 or (v == 4) and 2 or 0))
+	exec_console_cmd("rt_debug_view " .. ((v == 5) and 11 or saved_view.dbg))
+	exec_console_cmd("rt_fog " .. ((v == 6) and 0 or saved_view.fog))
+	exec_console_cmd("rt_enable " .. ((v == 2 or v == 7) and 0 or saved_view.rt))
+	exec_console_cmd("rt_ls " .. ((v == 2) and 0 or saved_view.ls))
+	view = v
+end
+
+local function restore_view()
+	if saved_view then set_view(1); saved_view = nil end
+end
+
+-------------------------------------------------------------------------------------------------- the curve
+local CW, CH = 380, 220
+local drag_idx = nil
+
+local function curve_eval(cy, x)
+	local s = math.min(math.max(x, 0), 1) * 7
+	local i = math.min(math.floor(s), 6)
+	local t = s - i
+	local p1, p2 = cy[i], cy[i + 1]
+	local p0 = (i == 0) and (2 * p1 - p2) or cy[i - 1]
+	local p3 = (i == 6) and (2 * p2 - p1) or cy[i + 2]
+	local t2, t3 = t * t, t * t * t
+	local y = 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - p0 - 3 * p2 + p3) * t3)
+	return math.min(math.max(y, 0), 1)
+end
+
+local NOFX = 0
+local function dot(id, x, y, size, col)
+	ImGui.SetCursorScreenPos(vector2():set(x - size / 2, y - size / 2))
+	ImGui.ColorButton(id, col, NOFX, vector2():set(size, size))
+end
+
+local function draw_curve()
+	local cy = {}
+	for i = 0, 7 do cy[i] = edit["rt_ls_c" .. i] end
+	local p0 = ImGui.GetCursorScreenPos()
+	ImGui.InvisibleButton("##ls_curve", vector2():set(CW, CH), 0)
+	local hovered, active = ImGui.IsItemHovered(0), ImGui.IsItemActive()
+	local m = ImGui.GetMousePos()
+	local mx, my = (m.x - p0.x) / CW, 1 - (m.y - p0.y) / CH
+	if active then
+		if not drag_idx then drag_idx = math.min(math.max(math.floor(mx * 7 + 0.5), 0), 7) end
+		edit["rt_ls_c" .. drag_idx] = math.min(math.max(my, 0), 1)
+		cy[drag_idx] = edit["rt_ls_c" .. drag_idx]
+	else
+		drag_idx = nil
+		if hovered and ImGui.IsMouseClicked(ImGuiMouseButton.Right, false) then
+			local i = math.min(math.max(math.floor(mx * 7 + 0.5), 0), 7)
+			edit["rt_ls_c" .. i] = i / 7
+		end
+	end
+	-- background, grid, the identity line, the curve and its points
+	ImGui.SetCursorScreenPos(p0)
+	ImGui.ColorButton("##ls_cbg", fcolor():set(0.07, 0.07, 0.08, 1), NOFX, vector2():set(CW, CH))
+	local grid = fcolor():set(0.22, 0.22, 0.24, 1)
+	for g = 1, 3 do
+		ImGui.SetCursorScreenPos(vector2():set(p0.x + CW * g / 4, p0.y))
+		ImGui.ColorButton("##ls_gv" .. g, grid, NOFX, vector2():set(1, CH))
+		ImGui.SetCursorScreenPos(vector2():set(p0.x, p0.y + CH * g / 4))
+		ImGui.ColorButton("##ls_gh" .. g, grid, NOFX, vector2():set(CW, 1))
+	end
+	local idc = fcolor():set(0.35, 0.35, 0.38, 1)
+	for s = 0, 31 do
+		local x = s / 31
+		dot("##ls_id" .. s, p0.x + x * CW, p0.y + (1 - x) * CH, 2, idc)
+	end
+	local cc = fcolor():set(0.95, 0.85, 0.55, 1)
+	for s = 0, 95 do
+		local x = s / 95
+		dot("##ls_cv" .. s, p0.x + x * CW, p0.y + (1 - curve_eval(cy, x)) * CH, 3, cc)
+	end
+	for i = 0, 7 do
+		local hc = (drag_idx == i) and fcolor():set(1, 0.4, 0.2, 1) or fcolor():set(1, 1, 1, 1)
+		dot("##ls_h" .. i, p0.x + i / 7 * CW, p0.y + (1 - cy[i]) * CH, 9, hc)
+	end
+	ImGui.SetCursorScreenPos(vector2():set(p0.x, p0.y + CH + 4))
+	ImGui.TextDisabled("Тяни точки мышью; правый клик по точке — вернуть на диагональ")
+end
+
+-------------------------------------------------------------------------------------------------- the window
+local status = ""
+local want_input = nil
+local last_draw = 0 -- real time of the last frame the overlay drew the studio (no draw: the overlay was closed)
+
+-- autosave state, declared before the functions that use it
+local load_context
+local ctx, snapshot, saved_vals, last_change, ctx_save_key = nil, nil, nil, 0, nil
+
+local function open_studio()
+	load_presets()
+	edit = {}
+	load_context()
+	ctx = nil
+	studio_open = true
+	last_draw = os.clock() + 1.0
+	exec_console_cmd("rs_editor")
+	want_input = os.clock() + 0.1 -- a frame later the overlay takes the mouse (rs_editor_input)
+end
+
+local function close_studio()
+	studio_open = false
+	edit = nil
+	restore_view()
+	if preview_hour or weather.is_paused() then -- leave the real weather and hour running again
+		preview_hour = nil
+		weather.pause(false)
+		level.set_weather(level.get_weather(), true)
+	end
+end
+
+local function slider(p)
+	local name = p[1]
+	ImGui.PushID(name)
+	if p[8] == "bool" then
+		local changed, b = ImGui.Checkbox(p[2], edit[name] > 0.5)
+		if changed then edit[name] = b and 1 or 0 end
+	elseif p[8] == "tm" then
+		local cur = math.floor(edit[name] + 0.5)
+		ImGui.SetNextItemWidth(220)
+		if ImGui.BeginCombo(p[2], TM_NAMES[cur], 0) then
+			for i = 0, 2 do
+				if ImGui.Selectable(TM_NAMES[i], i == cur, 0, vector2():set(0, 0)) then edit[name] = i end
+			end
+			ImGui.EndCombo()
+		end
+	else
+		ImGui.SetNextItemWidth(220)
+		local changed, v = ImGui.SliderFloat(p[2], edit[name], p[3], p[4], p[6], 0)
+		if changed then edit[name] = v end
+		if ImGui.IsItemHovered(0) and ImGui.IsMouseClicked(ImGuiMouseButton.Right, false) then edit[name] = p[5] end
+	end
+	ImGui.PopID()
+end
+
+local function section(id)
+	for _, p in ipairs(P) do
+		if p[7] == id then slider(p) end
+	end
+end
+
+local function hour_key()
+	return string.format("%s@%02d", weather_name(), math.floor(day_hours()) % 24)
+end
+
+local function save_layer(sec)
+	presets[sec] = {}
+	for _, p in ipairs(P) do presets[sec][p[1]] = edit[p[1]] end
+	status = save_presets() and ("Сохранено в [" .. sec .. "]") or "Не удалось записать файл"
+end
+
+-- Autosave: the edits go by themselves into the chosen layer half a second after the last change. When the weather or
+-- the shown hour changes, the sliders load the preset of the new place (not carried over), and "Отменить правки"
+-- returns what that place had when it was opened.
+local AUTO = { { "off", "Выкл" }, { "hour", "Этот час" }, { "weather", "Эта погода" }, { "default", "Все погоды" } }
+local autosave = "weather"
+
+local function auto_key(mode)
+	if mode == "hour" then return hour_key() elseif mode == "weather" then return weather_name() elseif mode == "default" then return "default" end
+end
+
+local function copy_edit() local t = {} for k, v in pairs(edit) do t[k] = v end return t end
+
+function load_context()
+	for _, p in ipairs(P) do edit[p[1]] = (resolve(p[1])) end
+	snapshot = copy_edit()
+	saved_vals = copy_edit()
+end
+
+local function autosave_tick()
+	-- edited since the last save?
+	local dirty = false
+	for k, v in pairs(edit) do if math.abs(v - (saved_vals[k] or v)) > 1e-6 then dirty = true break end end
+	if dirty and last_change == 0 then last_change = os.clock() end
+	if not dirty then last_change = 0 end
+	if dirty and autosave ~= "off" and os.clock() - last_change > 0.5 then
+		save_layer(auto_key(autosave))
+		saved_vals = copy_edit()
+		last_change = 0
+		status = "Автосохранено в [" .. auto_key(autosave) .. "]"
+	end
+	-- the place changed: save what is pending for the old one, then show the new one's preset
+	local now = weather_name() .. "|" .. hour_key()
+	if ctx and now ~= ctx then
+		if dirty and autosave ~= "off" and ctx_save_key then save_layer(ctx_save_key) end
+		load_context()
+		status = "Загружен пресет для " .. hour_key()
+	end
+	ctx = now
+	ctx_save_key = auto_key(autosave)
+end
+
+local function draw_studio()
+	if not studio_open or not edit then return end
+	last_draw = math.max(last_draw, os.clock())
+	ImGui.SetNextWindowSize(vector2():set(470, 900), ImGuiCond.FirstUseEver)
+	ImGui.SetNextWindowPos(vector2():set(device().width - 500, 40), ImGuiCond.FirstUseEver)
+	local visible, open = ImGui.Begin("Студия освещения RTX", true, 0)
+	if visible then
+		local _, src = resolve("rt_ls_ev")
+		ImGui.Text(string.format("Погода: %s, %02d:%02d   (экспозиция взята: %s)", weather_name(),
+			level.get_time_hours(), level.get_time_minutes(), src))
+
+		ImGui.SeparatorText("Вид")
+		for i, name in ipairs(VIEWS) do
+			if ImGui.RadioButton(name, view == i) then set_view(i) end
+			if i % 3 ~= 0 and i < #VIEWS then ImGui.SameLine() end
+		end
+
+		if ImGui.CollapsingHeader("Изображение", ImGuiTreeNodeFlags.DefaultOpen) then
+			section("img")
+			ImGui.Spacing()
+			ImGui.Text("Кривая (экранная яркость: вход по X, выход по Y)")
+			draw_curve()
+			if ImGui.Button("Сбросить кривую", vector2():set(160, 24)) then
+				for i = 0, 7 do edit["rt_ls_c" .. i] = i / 7 end
+			end
+		end
+		if ImGui.CollapsingHeader("Свет", ImGuiTreeNodeFlags.DefaultOpen) then
+			section("light")
+		end
+		if ImGui.CollapsingHeader("Атмосфера", ImGuiTreeNodeFlags.DefaultOpen) then
+			section("atm")
+			local s = edit.rt_fog_haze + 0.0003
+			ImGui.TextDisabled(string.format("Дальность видимости дымки ~ %.1f км (без тумана погоды)", 3.912 / s / 1000))
+		end
+
+		ImGui.SeparatorText("Пресеты")
+		ImGui.Text("Автосохранение:")
+		for _, a in ipairs(AUTO) do
+			ImGui.SameLine()
+			if ImGui.RadioButton(a[2], autosave == a[1]) then autosave = a[1] end
+		end
+		if ImGui.Button("Для этой погоды", vector2():set(140, 26)) then save_layer(weather_name()) end
+		ImGui.SameLine()
+		if ImGui.Button("Для этого часа", vector2():set(140, 26)) then save_layer(hour_key()) end
+		ImGui.SameLine()
+		if ImGui.Button("Для всех погод", vector2():set(140, 26)) then save_layer("default") end
+		if ImGui.Button("Удалить час", vector2():set(140, 26)) then
+			presets[hour_key()] = nil; save_presets(); status = "Удалён [" .. hour_key() .. "]"
+		end
+		ImGui.SameLine()
+		if ImGui.Button("Удалить погоду", vector2():set(140, 26)) then
+			presets[weather_name()] = nil; save_presets(); status = "Удалён [" .. weather_name() .. "]"
+		end
+		ImGui.SameLine()
+		if ImGui.Button("Отменить правки", vector2():set(140, 26)) then
+			for k, v in pairs(snapshot) do edit[k] = v end
+			status = "Вернул значения, какие были при открытии этого места"
+		end
+		if ImGui.Button("Заводские значения", vector2():set(140, 26)) then
+			for _, p in ipairs(P) do edit[p[1]] = p[5] end
+			status = "Заводские (не сохранено)"
+		end
+		ImGui.SameLine()
+		ImGui.TextDisabled("ПКМ по ползунку — заводское, Ctrl+клик — ввести число")
+		if status ~= "" then ImGui.Text(status) end
+	end
+	ImGui.End()
+	autosave_tick()
+	if not open then close_studio() end
+end
+
+-------------------------------------------------------------------------------------------------- weather and time
+-- As the weather editor of GAMMA's F7 menu does it (Screen Space Shaders ui_debug_weather): weather.pause(true) stops the
+-- weather following the clock while the world (and the ray tracing) keeps running; an hour is shown by reading the
+-- weather file's moments around it, interpolating them and applying them with weather.set_value_*, the sun placed with
+-- weather.sun_time. The game's clock is not touched (no effect on the player). Unpausing returns to the real weather.
+local weathers = nil
+local wfilter = ""
+local target_hour = nil
+
+-- weather file parameters: 1 number, 2/3 vector of 3/4, 0 string (taken from the nearest earlier moment)
+local WPAR = {
+	ambient = 0, ambient_color = 2, clouds_color = 3, clouds_texture = 0, far_plane = 1, fog_color = 2, fog_density = 1,
+	fog_distance = 1, hemisphere_color = 3, rain_density = 1, rain_color = 2, sky_color = 2, sky_rotation = 1,
+	sky_texture = 0, sun = 0, sun_color = 2, sun_shafts_intensity = 1, thunderbolt_collection = 0,
+	thunderbolt_duration = 1, thunderbolt_period = 1, water_intensity = 1, wind_velocity = 1,
+	tree_amplitude_intensity = 1, wind_direction = 1, bloom_threshold = 1, bloom_exposure = 1, bloom_sky_intensity = 1,
+}
+
+local function nums(s)
+	local t = {}
+	for x in string.gmatch(s or "", "[^,%s]+") do t[#t + 1] = tonumber(x) end
+	return t
+end
+
+-- the weather's moments: { {h = hours, v = {par = raw string}} } sorted by time
+local function read_moments(w)
+	local ini = ini_file("environment\\weathers\\" .. w .. ".ltx")
+	if not ini then return nil end
+	local m = {}
+	ini:section_for_each(function(sec)
+		local hh, mm, ss = sec:match("^(%d+):(%d+):?(%d*)$")
+		if hh then
+			local v = {}
+			for par in pairs(WPAR) do
+				if ini:line_exist(sec, par) then local ok, val = pcall(ini.r_string, ini, sec, par); if ok and val and val ~= "" then v[par] = val end end
+			end
+			m[#m + 1] = { h = tonumber(hh) + tonumber(mm) / 60 + (tonumber(ss) or 0) / 3600, v = v }
+		end
+	end)
+	table.sort(m, function(a, b) return a.h < b.h end)
+	return #m > 0 and m or nil
+end
+
+local function preview(h)
+	local w = level.get_weather()
+	local m = read_moments(w)
+	if not m then return end
+	if not weather.is_paused() then weather.pause(true) end
+	local a, b = m[#m], m[1]
+	for i, k in ipairs(m) do
+		if k.h <= h then a = k; b = m[i % #m + 1] end
+	end
+	local span = (b.h - a.h) % 24
+	local t = span > 0 and ((h - a.h) % 24) / span or 0
+	for par, typ in pairs(WPAR) do
+		local va, vb = a.v[par], b.v[par] or a.v[par]
+		if va then
+			if typ == 0 then
+				pcall(weather.set_value_string, par, va)
+			else
+				local x, y = nums(va), nums(vb)
+				for i = 1, #x do if y[i] then x[i] = x[i] + (y[i] - x[i]) * t end end
+				if typ == 1 and x[1] then pcall(weather.set_value_numric, par, x[1])
+				elseif typ == 2 and #x >= 3 then pcall(weather.set_value_vector, par, x[1], x[2], x[3], 0)
+				elseif typ == 3 and #x >= 4 then pcall(weather.set_value_vector, par, x[1], x[2], x[3], x[4]) end
+			end
+		end
+	end
+	local hh = math.floor(h) % 24
+	weather.sun_time(hh, math.floor((h - math.floor(h)) * 60))
+	preview_hour = h
+end
+
+local function resume_weather()
+	preview_hour = nil
+	if weather.is_paused() then weather.pause(false) end
+	level.set_weather(level.get_weather(), true)
+end
+
+local function list_weathers()
+	weathers = {}
+	local fl = getFS():file_list_open("$game_config$", "environment\\weathers\\", bit_or(FS.FS_ListFiles, FS.FS_RootOnly))
+	local n = fl and fl:Size() or 0
+	for i = 1, n do
+		local f = fl:GetAt(i - 1)
+		if f:sub(1, 2) == "w_" and f:sub(-4) == ".ltx" then weathers[#weathers + 1] = f:sub(1, -5) end
+	end
+	table.sort(weathers)
+end
+
+
+local function draw_weather()
+	if not weathers then list_weathers() end
+	ImGui.SetNextWindowSize(vector2():set(300, 700), ImGuiCond.FirstUseEver)
+	ImGui.SetNextWindowPos(vector2():set(20, 40), ImGuiCond.FirstUseEver)
+	local visible = ImGui.Begin("Погода и время", false, 0)
+	if visible then
+		local cur = level.get_weather()
+		ImGui.Text(string.format("Игра: %s, %02d:%02d", cur, level.get_time_hours(), level.get_time_minutes()))
+		local paused = weather.is_paused()
+		if paused and preview_hour then
+			ImGui.TextColored(fcolor():set(1, 0.8, 0.4, 1), string.format("Показан час %02d:%02d, погода остановлена",
+				math.floor(preview_hour), math.floor((preview_hour % 1) * 60)))
+		end
+		local ch, pz = ImGui.Checkbox("Остановить погоду (мир и RT идут дальше)", paused)
+		if ch then
+			if pz then weather.pause(true) else resume_weather(); target_hour = nil end
+		end
+
+		ImGui.SeparatorText("Время (только показ, часы игры не меняются)")
+		if not target_hour then target_hour = preview_hour or (level.get_time_hours() + level.get_time_minutes() / 60) end
+		ImGui.SetNextItemWidth(200)
+		local changed, th = ImGui.SliderFloat("##hour", target_hour, 0, 23.99, "%.2f ч", 0)
+		if changed then target_hour = th; preview(th) end
+		for i, h in ipairs({ 0, 3, 6, 9, 12, 15, 18, 21 }) do
+			if ImGui.Button(string.format("%02d:00", h), vector2():set(60, 22)) then target_hour = h; preview(h) end
+			if i % 4 ~= 0 then ImGui.SameLine() end
+		end
+		if ImGui.Button("Вернуть реальное время и погоду", vector2():set(260, 24)) then resume_weather(); target_hour = nil end
+
+		ImGui.SeparatorText("Погода")
+		ImGui.SetNextItemWidth(260)
+		local txt = ImGui.InputText("##wfilter", wfilter, 64, 0, false)
+		if type(txt) == "string" then wfilter = txt end
+		ImGui.TextDisabled("фильтр по имени")
+		for _, w in ipairs(weathers) do
+			if wfilter == "" or w:find(wfilter, 1, true) then
+				if ImGui.Selectable(w, w == cur, 0, vector2():set(0, 0)) then
+					level.set_weather(w, true)
+					if preview_hour then preview(preview_hour) end -- keep the shown hour in the new weather
+				end
+			end
+		end
+	end
+	ImGui.End()
+end
+
+-------------------------------------------------------------------------------------------------- remote console
+-- for scripted calibration (scripts/rc.ps1 send "run_string rtx_ls_show('w_clear1', 9)"):
+--   rc_show(weather, hour)  pause the weather and show that weather at that hour (the game clock is not touched)
+--   rc_resume()             the real weather and time again
+--   rc_hold(true|false)     true: the studio stops applying presets, console values stay as set; false: presets again
+--   rc_reload()             read appdata/rt_lighting_user.ltx again (after the file was written by a script)
+function rc_show(w, h)
+	if w and w ~= "" then level.set_weather(w, true) end
+	preview(tonumber(h) or 12)
+end
+function rc_resume() resume_weather() end
+function rc_hold(on) hold_flag = (on == true or on == 1 or on == "1") ; current = {} ; applied = {} end
+function rc_reload() load_presets(); current = {}; applied = {} end
+
+-------------------------------------------------------------------------------------------------- hooks
+local function on_key_press(key)
+	if key == KEY_DEFAULT and db.actor then
+		if studio_open then close_studio() else open_studio() end
+	end
+end
+
+local function on_render(group)
+	if group == "Main" then
+		draw_studio()
+		if studio_open then draw_weather() end
+	elseif group == "MenuBar" then
+		if ImGui.BeginMenu("RTX", true) then
+			local clicked = ImGui.MenuItem("Студия освещения", "Num 9", studio_open, true)
+			if clicked then
+				if studio_open then close_studio() else open_studio() end
+			end
+			ImGui.EndMenu()
+		end
+	end
+end
+
+local function actor_on_update()
+	-- the overlay closed (Esc): the studio closes with it, its unsaved edits are dropped
+	if want_input and os.clock() >= want_input then want_input = nil; exec_console_cmd("rs_editor_input") end
+	if studio_open and os.clock() - last_draw > 0.5 then close_studio() end
+	tick()
+end
+
+function on_game_start()
+	-- global names for the remote console (run_string does not see this script's namespace)
+	_G.rtx_ls_show, _G.rtx_ls_resume, _G.rtx_ls_hold, _G.rtx_ls_reload = rc_show, rc_resume, rc_hold, rc_reload
+	load_presets()
+	RegisterScriptCallback("on_key_press", on_key_press)
+	RegisterScriptCallback("imgui_on_render", on_render)
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+end

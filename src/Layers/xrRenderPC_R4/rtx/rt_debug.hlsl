@@ -62,6 +62,13 @@ void main(uint3 id : SV_DispatchThreadID)
 {
 	if (id.x >= g_width || id.y >= g_height)
 		return;
+	if (g_mode >= 14u && g_mode <= 18u) {
+		float4 v = float4(1,0,1,1);
+		if (g_mat_debug_srv != 0xFFFFFFFFu) { Texture2D<float4> tex = ResourceDescriptorHeap[g_mat_debug_srv]; v = tex[id.xy]; }
+		// RTX: 18 is the F8 editor's selection outline, blended over the frame by its alpha
+		g_out[id.xy] = g_mode == 18u ? v : float4(v.rgb,1); return;
+	}
+
 
 	const float2 ndc = (float2(id.xy) + 0.5) / float2(g_width, g_height) * float2(2, -2) + float2(-1, 1);
 	const float4 far_point = mul(float4(ndc, 1, 1), g_inv_view_proj);

@@ -59,6 +59,7 @@ class ECORE_API CBackend
 {
 public:
 	u32 constants_epoch = 0; // one per frame and per scene render: per-frame constant handlers run once in it
+	u8 rtx_particle_class = 0; // RTX: active pass classification (0 = none, 1 = alpha-blend particle, 2 = rain)
 #if defined(USE_DX10) || defined(USE_DX11)
 	enum MaxTextures
 	{

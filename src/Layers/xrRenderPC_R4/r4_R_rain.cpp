@@ -4,6 +4,7 @@
 #include "../xrRender/FBasicVisual.h"
 
 #include "../xrRender/R_sun_support.h"
+#include "r4_rtx.h"
 
 const float tweak_rain_COP_initial_offs = 1200.f;
 const float tweak_rain_ortho_xform_initial_offs = 1000.f; //. ?
@@ -52,6 +53,18 @@ void CRender::render_rain()
 	RainLight.direction.set(0.0f, -1.0f, 0.0f);
 	RainLight.position.set(Device.vCameraPosition.x, Device.vCameraPosition.y + source_offset,
 	                       Device.vCameraPosition.z);
+
+	if (ps_rtx_rain && rtx::rain_exposure(Target))
+	{
+		RainLight.X.D.minX = 0;
+		RainLight.X.D.maxX = 1;
+		RainLight.X.D.minY = 0;
+		RainLight.X.D.maxY = 1;
+		RainLight.X.D.combine.identity();
+		Target->phase_rain();
+		Target->draw_rain(RainLight);
+		return;
+	}
 
 	float fBoundingSphereRadius = 0;
 

@@ -5,8 +5,8 @@ into the DX12 renderer of the [neXt-Ray engine](https://github.com/Ozicom23/next
 game (and of GAMMA's shader mods: Screen Space Shaders, Atmospherics) stays as it is; ray traced passes replace the
 effects that screen-space and shadow-map techniques can't do well.
 
-> **Version:** `rt-0.3.0`, based on neXt-Ray 0.2.2 ([changelog](CHANGELOG.md)). The game log and crash reports show it
-> (`neXt-Ray RT 0.3.0 (based on neXt-Ray 0.2.2)`).
+> **Version:** `rt-0.4.0`, based on neXt-Ray 0.2.2 ([changelog](CHANGELOG.md)). The game log and crash reports show it
+> (`neXt-Ray RT 0.4.0 (based on neXt-Ray 0.2.2)`).
 >
 > **Status: work in progress.** No binary release yet. Expect visual issues and changing defaults. RT is on by default on GPUs with
 > DXR 1.1 (`rt_enable 0` turns it off). Only the DX12 exe (`AnomalyDX12AVX.exe`) has it.
@@ -32,6 +32,10 @@ All passes use DXR 1.1 inline ray queries in compute shaders (`cs_6_6`); no ray 
 | Indirect diffuse | `rt_gi`, `rt_gi_pixel` | One ray per pixel (half resolution with the NRD denoisers, render resolution under DLSS Ray Reconstruction) shaded from an NVIDIA SHaRC world-space radiance cache, denoised by NVIDIA NRD REBLUR. DDGI probes (two camera cascades) as fallback and for reflection hits. Misses read the visible sky; colour bleeding, bounce strength and contrast are adjustable |
 | Foliage | `rt_foliage_trans` | Leaves and grass let part of the sun through (canopy shadows are not solid) |
 | Fog and sun shafts | `rt_fog`, `rt_sun_vol`, `rt_fog_lights` | The weather's fog lit by the sun through a ray traced visibility grid, by the visible sky and by lamps, fires and the torch; own density from the weather's visibility |
+| Direct light | `rt_restir_di`, `rt_emissive` | Lamps through a GPU light grid and ReSTIR DI; glowing surfaces act as area lights; lamps without shadow maps get RT shadows (`rt_lights_unshadowed`) |
+| Materials | `rt_mat_classes`, `rt_mat_metal` | Roughness and metal per surface for reflections, GI and GAMMA highlights, approximated without new textures; F8 editor (`rt_mat_edit`) to adjust them per texture |
+| Particles and rain | `rt_particles`, `rt_rain` | Smoke, particles and rain lit by the RT sun, sky, GI and lamps; RT rain exposure instead of the rain shadow map |
+| Lighting studio | `rt_ls` | Colour grading (exposure, GAMMA/AgX/PBR Neutral, contrast, saturation, white balance); in-game panel on Numpad 9, presets per weather and hour |
 
 **Denoising:** with DLSS as the upscaler, **DLSS Ray Reconstruction** (`rt_rr 1`) denoises and upscales the lit
 frame in one pass: the RT passes hand it raw, independent per-pixel samples at the render resolution (as NVIDIA's

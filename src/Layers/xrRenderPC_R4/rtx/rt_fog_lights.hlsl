@@ -35,7 +35,7 @@ float4 source(GILight L, float3 pos, float3 dir, float sigma)
 	float light_sigma=sigma*(hF+4.f*hM+hX)/(6.f*max(hX,1e-4f))+kFogClearAirSigma;
 	float Tlight=fog_fix(1u)?exp(-max(light_sigma,0.f)*dl):1.f;
 	float query_distance=max(length(L.pos-g_cam_pos)-rsqrt(L.range_rsq)/0.95f,0.f);
-	float query_weight=fog_fix(4u) && L.player==0u?1.f-smoothstep(36.f,48.f,query_distance):1.f;
+	float query_weight=(fog_fix(4u) && L.player==0u) ? ((g_light_grid_active & 1u) != 0u ? 1.f-smoothstep(104.f,124.f,query_distance) : 1.f-smoothstep(36.f,48.f,query_distance)) : 1.f;
 	// RTX: volumetric intensity scales scattering, never creates extra opacity around a lamp.
 	return float4(irr * ((sigma*kFogScatteringAlbedo + kFogClearAirSigma * haze_gain) * phase * (fog_fix(0u)?RT_PI:1.f) * g_gain * Tlight * query_weight * (L.player!=0u?fog_torch_scale():1.f)), Tlight);
 }
@@ -110,25 +110,58 @@ void main(uint3 id : SV_DispatchThreadID)
 	uint selected_index=0u;float selected_weight=0.f;
 	float tlight_sum=0.f,tlight_weight=0.f;
 	StructuredBuffer<GILight> lights = ResourceDescriptorHeap[g_gi_lights_srv];
-	uint n = min(g_gi_lights_count,64u);
-	for (uint i=0u; i<n; ++i)
+	if ((g_light_grid_active & 1u) != 0u)
 	{
-		GILight L = lights[g_gi_lights_base+i];
-		float4 s = source(L,pos,dir,sigma);
-		float sw=dot(s.rgb,float3(0.2126f,0.7152f,0.0722f));
-		tlight_sum+=sw*s.a;tlight_weight+=sw;
-		if (L.player != 0u)
+		uint off = 0u, cnt = 0u;
+		if (rt_light_grid_cell(pos, off, cnt))
 		{
-			player_unshadowed+=s.rgb;
-			if (any(s.rgb > 1e-7f)) s.rgb *= visibility(L,shadow_pos,seed);
-			player += s;
+			StructuredBuffer<uint> indices = ResourceDescriptorHeap[g_light_grid_indices_srv];
+			for (uint k = 0u; k < cnt; ++k)
+			{
+				const uint li = indices[off + k];
+				GILight L = lights[g_gi_lights_base + li];
+				if ((L.flags & kLightFlagArea) != 0u) continue;
+				float4 s = source(L, pos, dir, sigma);
+				float sw = dot(s.rgb, float3(0.2126f, 0.7152f, 0.0722f));
+				tlight_sum += sw * s.a; tlight_weight += sw;
+				if (L.player != 0u)
+				{
+					player_unshadowed += s.rgb;
+					if (any(s.rgb > 1e-7f)) s.rgb *= visibility(L, shadow_pos, seed);
+					player += s;
+				}
+				else
+				{
+					float w = sw;
+					total += w; unshadowed += s.rgb;
+					float random = float(rt_pcg(seed + k * 7919u) & 0xFFFFFFu) / 16777216.f;
+					if (w > 0.f && random * total < w) { selected_index = li; selected_source = s.rgb; selected_weight = w; }
+				}
+			}
 		}
-		else
+	}
+	else
+	{
+		uint n = min(g_gi_lights_count,64u);
+		for (uint i=0u; i<n; ++i)
 		{
-			float w=dot(s.rgb,float3(0.2126f,0.7152f,0.0722f));
-			total+=w;unshadowed+=s.rgb;
-			float random=float(rt_pcg(seed+i*7919u)&0xFFFFFFu)/16777216.f;
-			if(w>0.f && random*total<w) {selected_index=i;selected_source=s.rgb;selected_weight=w;}
+			GILight L = lights[g_gi_lights_base+i];
+			float4 s = source(L,pos,dir,sigma);
+			float sw=dot(s.rgb,float3(0.2126f,0.7152f,0.0722f));
+			tlight_sum+=sw*s.a;tlight_weight+=sw;
+			if (L.player != 0u)
+			{
+				player_unshadowed+=s.rgb;
+				if (any(s.rgb > 1e-7f)) s.rgb *= visibility(L,shadow_pos,seed);
+				player += s;
+			}
+			else
+			{
+				float w=dot(s.rgb,float3(0.2126f,0.7152f,0.0722f));
+				total+=w;unshadowed+=s.rgb;
+				float random=float(rt_pcg(seed+i*7919u)&0xFFFFFFu)/16777216.f;
+				if(w>0.f && random*total<w) {selected_index=i;selected_source=s.rgb;selected_weight=w;}
+			}
 		}
 	}
 	if(fog_fix(2u))
@@ -156,20 +189,8 @@ void main(uint3 id : SV_DispatchThreadID)
 		if(fog_debug()==6u) result=(tlight_weight>1e-7f?tlight_sum/tlight_weight:1.f).xxx;
 		combined[at]=float4(result,0);return;
 	}
-	float target = (float(seed & 0xFFFFFFu)+0.5f)/16777216.f * total;
-	if (total > 1e-7f)
-	for (uint j=0u; j<n; ++j)
-	{
-		GILight L = lights[g_gi_lights_base+j];
-		if (L.player != 0u) continue;
-		float4 s = source(L,pos,dir,sigma);
-		float w = dot(s.rgb,float3(0.2126f,0.7152f,0.0722f));
-		if (w <= 0.f) continue;
-		target -= w;
-		if (target > 0.f) continue;
-		stat.rgb = s.rgb * (total/w) * visibility(L,pos,seed);
-		break;
-	}
+	if (total > 1e-7f && selected_weight > 0.f)
+		stat.rgb = selected_source * (total / selected_weight) * visibility(lights[g_gi_lights_base + selected_index], pos, seed);
 	if (g_reset == 0u && g_hist_srv != 0xFFFFFFFFu)
 	{
 		float4 pc = mul(float4(pos,1),g_prev_view_proj);

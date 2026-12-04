@@ -94,6 +94,7 @@ SPass* CResourceManager::_CreatePass(const SPass& proto)
 	P->M						=	proto.M;
 #endif
 	P->C = proto.C;
+	P->rtx_particle_class = proto.rtx_particle_class;
 
 	v_passes.push_back(P);
 	return v_passes.back();

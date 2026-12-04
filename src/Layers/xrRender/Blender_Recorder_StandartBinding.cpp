@@ -247,6 +247,45 @@ class cl_rtx_fog_vy : public R_constant_setup
 	virtual void setup(R_constant* C) { RCache.set_c(C, Device.mInvView._12, Device.mInvView._22, Device.mInvView._32, 0.f); }
 };
 static cl_rtx_fog_vy binder_rtx_fog_vy;
+// RTX: forward particle / rain classification (x: 0 untouched, 1 alpha-blend particle, 2 rain streak)
+extern int ps_rtx_enable, ps_rtx_particles, ps_rtx_particles_lit, ps_rtx_rain_lit, ps_rtx_particles_lights;
+extern float ps_rtx_particles_gain;
+namespace rtx
+{
+bool part_lights_active();
+void particle_frame_constants(Fvector4& out_vol, Fvector4& out_sun, Fvector4& out_sun_dir, Fvector4& out_sky,
+                              Fvector4& out_gi, Fvector4& out_gi0, Fvector4& out_gi1);
+}
+class cl_rtx_particle : public R_constant_setup
+{
+	virtual void setup(R_constant* C)
+	{
+		const u8 cls = (ps_rtx_enable && ps_rtx_particles) ? RCache.rtx_particle_class : 0;
+		const float lit = ((cls == 1 && ps_rtx_particles_lit) || (cls == 2 && ps_rtx_rain_lit)) ? 1.f : 0.f;
+		const float loc = (lit > 0.5f && ps_rtx_particles_lights && rtx::part_lights_active()) ? 1.f : 0.f;
+		RCache.set_c(C, float(cls), lit, loc, ps_rtx_particles_gain);
+	}
+};
+static cl_rtx_particle binder_rtx_particle;
+#define DECL_RTX_PART_BINDER(cname, idx) \
+	class cl_##cname : public R_constant_setup \
+	{ \
+		virtual void setup(R_constant* C) \
+		{ \
+			Fvector4 v[7]; \
+			rtx::particle_frame_constants(v[0], v[1], v[2], v[3], v[4], v[5], v[6]); \
+			RCache.set_c(C, v[idx]); \
+		} \
+	}; \
+	static cl_##cname binder_##cname;
+DECL_RTX_PART_BINDER(rtx_part_vol, 0)
+DECL_RTX_PART_BINDER(rtx_part_sun, 1)
+DECL_RTX_PART_BINDER(rtx_part_sun_dir, 2)
+DECL_RTX_PART_BINDER(rtx_part_sky, 3)
+DECL_RTX_PART_BINDER(rtx_part_gi, 4)
+DECL_RTX_PART_BINDER(rtx_part_gi_o0, 5)
+DECL_RTX_PART_BINDER(rtx_part_gi_o1, 6)
+#undef DECL_RTX_PART_BINDER
 
 #endif
 
@@ -1511,6 +1550,14 @@ void CBlender_Compile::SetMapping()
 	r_Constant("rtx_fog_med", &binder_rtx_fog_med);
 	r_Constant("rtx_fog_vy", &binder_rtx_fog_vy);
 	r_Constant("rtx_fog", &binder_rtx_fog); // RTX
+	r_Constant("rtx_particle", &binder_rtx_particle); // RTX
+	r_Constant_per_frame("rtx_part_vol", &binder_rtx_part_vol);
+	r_Constant_per_frame("rtx_part_sun", &binder_rtx_part_sun);
+	r_Constant_per_frame("rtx_part_sun_dir", &binder_rtx_part_sun_dir);
+	r_Constant_per_frame("rtx_part_sky", &binder_rtx_part_sky);
+	r_Constant_per_frame("rtx_part_gi", &binder_rtx_part_gi);
+	r_Constant_per_frame("rtx_part_gi_o0", &binder_rtx_part_gi_o0);
+	r_Constant_per_frame("rtx_part_gi_o1", &binder_rtx_part_gi_o1);
 #endif
 	r_Constant_per_frame("wind_params", &binder_wind_params);
 #endif

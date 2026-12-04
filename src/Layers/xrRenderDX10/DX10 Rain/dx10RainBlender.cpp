@@ -67,6 +67,9 @@ void CBlender_rain::Compile(CBlender_Compile& C)
 #if defined(USE_DX11)
 		C.r_dx10Texture("s_hud_mask", r2_RT_ssfx_motion_vectors);
 #endif
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_rain", "$user$rtx_rain"); // RTX
+#endif
 		C.r_End();
 
 		break;
@@ -184,6 +187,9 @@ void CBlender_rain_msaa::Compile(CBlender_Compile& C)
 		C.r_dx10Texture("s_water", "water\\water_SBumpVolume");
 		//C.r_dx10Texture		("s_waterFall",	"water\\water_normal");
 		C.r_dx10Texture("s_waterFall", "water\\water_flowing_nmap");
+#ifdef USE_DX12
+		C.r_dx10Texture("s_rtx_rain", "$user$rtx_rain"); // RTX
+#endif
 
 		C.r_End();
 

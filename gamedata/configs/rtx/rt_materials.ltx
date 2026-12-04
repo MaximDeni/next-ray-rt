@@ -1,0 +1,253 @@
+﻿; RTX: shared defaults derived from Atmospherics character/terrain ranges.
+; Flora and unknown bypass the new material model.
+
+[class_unknown]
+rough_mean = 0.8
+rough_min = 0.04
+rough_max = 1
+artist_weight = 0.5
+f0 = 0.04
+metal = 0
+detail = 0
+
+[class_metal_bare]
+rough_mean = 0.35
+rough_min = 0.05
+rough_max = 0.85
+artist_weight = 0.65
+f0 = 0.04
+metal = 1
+detail = 0.12
+
+[class_metal_painted]
+rough_mean = 0.6
+rough_min = 0.2
+rough_max = 0.9
+artist_weight = 0.65
+f0 = 0.04
+metal = 0
+detail = 0.1
+
+[class_wood]
+rough_mean = 0.7
+rough_min = 0.4
+rough_max = 0.9
+artist_weight = 0.6
+f0 = 0.02
+metal = 0
+detail = 0.12
+
+[class_stone_concrete]
+rough_mean = 0.85
+rough_min = 0.55
+rough_max = 1
+artist_weight = 0.5
+f0 = 0.02
+metal = 0
+detail = 0.1
+
+[class_glass]
+rough_mean = 0.08
+rough_min = 0.04
+rough_max = 0.3
+artist_weight = 0.5
+f0 = 0.045
+metal = 0
+detail = 0.02
+
+[class_liquid]
+rough_mean = 0.04
+rough_min = 0.02
+rough_max = 0.3
+artist_weight = 0.8
+f0 = 0.02
+metal = 0
+detail = 0.02
+
+[class_ground]
+rough_mean = 0.825
+rough_min = 0.3
+rough_max = 1
+artist_weight = 0.7
+f0 = 0.04
+metal = 0
+detail = 0.1
+
+[class_rubber_plastic]
+rough_mean = 0.7
+rough_min = 0.3
+rough_max = 0.95
+artist_weight = 0.7
+f0 = 0.045
+metal = 0
+detail = 0.08
+
+[class_fabric]
+rough_mean = 0.9
+rough_min = 0.55
+rough_max = 1
+artist_weight = 0.5
+f0 = 0.02
+metal = 0
+detail = 0.1
+
+[class_skin_organic]
+rough_mean = 0.7
+rough_min = 0.4
+rough_max = 0.9
+artist_weight = 0.7
+f0 = 0.02
+metal = 0
+detail = 0.05
+
+[class_flora]
+rough_mean = 0.75
+rough_min = 0.35
+rough_max = 1
+artist_weight = 1
+f0 = 0.04
+metal = 0
+detail = 0
+
+[texture_prefix]
+wood\ = wood
+derevo\ = wood
+mtl\ = metal_bare
+metal\ = metal_bare
+brick\ = stone_concrete
+briks\ = stone_concrete
+beton\ = stone_concrete
+concrete\ = stone_concrete
+ston\ = stone_concrete
+glass\ = glass
+water\ = liquid
+terrain\ = ground
+ground\ = ground
+internal\internal_wood = wood
+internal\internal_brick = stone_concrete
+internal\internal_concrete = stone_concrete
+crete\ = stone_concrete
+roof\ = metal_painted
+floor\ = stone_concrete
+plaster\ = stone_concrete
+asphalt\ = ground
+earth\ = ground
+fabric\ = fabric
+act\ = fabric
+mutant\ = skin_organic
+monsters\ = skin_organic
+wpn\ = metal_painted
+plants\ = flora
+prop\prop_wood = wood
+
+grnd\ = ground
+wall\ = stone_concrete
+tile\ = stone_concrete
+veh\ = metal_painted
+
+[gamemtl]
+metal = metal_bare
+wood = wood
+concrete = stone_concrete
+brick = stone_concrete
+stone = stone_concrete
+glass = glass
+water = liquid
+earth = ground
+dirt = ground
+sand = ground
+rubber = rubber_plastic
+cloth = fabric
+flesh = skin_organic
+
+[texture_override]
+
+; RTX: approximate metalness by recipe, without new textures .
+; The authored gloss (s_bump.r) of old X-Ray textures is dark on rust and bright on bare metal and chrome; a recipe
+; turns it into metalness: M = lerp(prior, smoothstep(gloss_lo, gloss_hi, gloss), gloss_weight)
+;                              * (1 - rust_weight * smoothstep(rust_lo, rust_hi, warmth)) [* saturate(luma / dark_hi)]
+; warmth = (R - B) / max(R, G, B) of the sRGB albedo (rust is warm brown). Without a bump texture G = prior.
+; dark_hi > 0 keeps texels darker than it dielectric (baked-dark metal would otherwise lose its diffuse to a black F0).
+; Roughness is not changed. Up to 15 recipes; a recipe is chosen per base texture:
+;   the player's mark (logs\rt_materials_user.ltx, rt_mat_mark) -> [metal_override] -> [metal_contains] (part of the
+;   texture name) -> [metal_prefix] -> [metal_class] -> off. A metal class known only from the .thm material slot uses
+;   [metal_class] metal_xmtl. "off" is a recipe name too.
+
+; ZAZ (mashina): paint and rust are dielectric, worn bright panels and chrome metal
+[metal_recipe_painted_wear]
+prior = 0
+gloss_lo = 0.12
+gloss_hi = 0.55
+gloss_weight = 1
+rust_lo = 0.12
+rust_hi = 0.40
+rust_weight = 1
+dark_hi = 0
+
+; bare and rusted steel: metal unless rust; a low gloss does not make bare steel a dielectric
+[metal_recipe_steel_oxide]
+prior = 0.8
+gloss_lo = 0.05
+gloss_hi = 0.45
+gloss_weight = 0.4
+rust_lo = 0.12
+rust_hi = 0.40
+rust_weight = 1
+dark_hi = 0.12
+
+; plain matte metal panels: metal everywhere, rust colour still weakens it a little
+[metal_recipe_uniform_metal]
+prior = 1
+gloss_weight = 0
+rust_lo = 0.2
+rust_hi = 0.5
+rust_weight = 0.5
+dark_hi = 0.12
+
+; copper, brass, bronze: warm is not rust here
+[metal_recipe_nonferrous]
+prior = 0.7
+gloss_lo = 0.05
+gloss_hi = 0.4
+gloss_weight = 0.5
+rust_weight = 0
+dark_hi = 0.1
+
+; RTX: metal fittings on wood or plastic (keg hoops, hinges, bindings): metal unless warm brown or dark. The
+; colour separates them better than the gloss, which is spotty on such atlases. Also the start of the F8 editor's metal
+; on a texture without a recipe.
+[metal_recipe_trim]
+prior = 1
+gloss_weight = 0
+rust_lo = 0.10
+rust_hi = 0.22
+rust_weight = 1
+dark_hi = 0.12
+
+[metal_class]
+metal_bare = steel_oxide
+metal_painted = painted_wear
+metal_xmtl = painted_wear
+
+; parts of texture names that are not metal on mixed atlases' neighbours (weapon stocks, grips, straps, optics)
+[metal_contains]
+_wood = off
+wood_ = off
+grip = off
+strap = off
+glass = off
+lens = off
+tritium = off
+rubber = off
+plastic = off
+cloth = off
+leather = off
+
+[metal_prefix]
+wpn\ammo = nonferrous
+wpn\wpn_gilza = nonferrous
+mtl\mtl_plates = uniform_metal
+
+[metal_override]
+veh\veh_zaz968 = painted_wear
+prop\prop_bochenok = trim

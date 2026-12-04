@@ -107,23 +107,31 @@ void CRenderTarget::phase_combine()
 			t_LUM_dest->surface_set(rt_LUM_pool[1]->pSurface);
 	}
 
-	if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra)
+#ifdef USE_DX12
+	const bool rt_ao_skip = ps_rtx_legacy_gate && rtx::ao_will_run();
+#else
+	const bool rt_ao_skip = false;
+#endif
+	if (!rt_ao_skip)
 	{
-		if (ps_r_ssao > 0)
+		if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra)
 		{
-			PROF_EVENT("PHASE_AMBIENT_OCCLUSION");
-			{ PIX_EVENT(phase_hdao); phase_hdao(); }
+			if (ps_r_ssao > 0)
+			{
+				PROF_EVENT("PHASE_AMBIENT_OCCLUSION");
+				{ PIX_EVENT(phase_hdao); phase_hdao(); }
+			}
 		}
-	}
-	else
-	{
-		if (RImplementation.o.ssao_opt_data)
+		else
 		{
-			{ PIX_EVENT(phase_downsamp); phase_downsamp(); }
-			//phase_ssao();
+			if (RImplementation.o.ssao_opt_data)
+			{
+				{ PIX_EVENT(phase_downsamp); phase_downsamp(); }
+				//phase_ssao();
+			}
+			else if (RImplementation.o.ssao_blur_on)
+				{ PIX_EVENT(phase_ssao); phase_ssao(); }
 		}
-		else if (RImplementation.o.ssao_blur_on)
-			{ PIX_EVENT(phase_ssao); phase_ssao(); }
 	}
 
 	// Save previus and current matrices
@@ -156,6 +164,7 @@ void CRenderTarget::phase_combine()
 		// separate scopes (they used to nest, so RTX_AO included the passes after it)
 		{ PIX_EVENT(RTX_AO); rtx::ao(this); }
 		{ PIX_EVENT(RTX_GIP); rtx::gip(this); }
+		{ PIX_EVENT(RTX_HUD_GI); rtx::hud_gi(this); }
 		{ PIX_EVENT(RTX_RR_GUIDES); rtx::rr_guides(this); }
 	}
 #endif
@@ -595,14 +604,24 @@ void CRenderTarget::phase_combine()
 
 	if (!_menu_pp)
 	{
-		if (ps_sunshafts_mode == R2SS_SCREEN_SPACE || ps_sunshafts_mode == R2SS_COMBINE_SUNSHAFTS)
+#ifdef USE_DX12
+		const bool rt_shafts = ps_rtx_fog_no_screen && rtx::fog_shafts_active();
+#else
+		const bool rt_shafts = false;
+#endif
+		if (!rt_shafts && (ps_sunshafts_mode == R2SS_SCREEN_SPACE || ps_sunshafts_mode == R2SS_COMBINE_SUNSHAFTS))
 			{ PIX_EVENT(phase_sunshafts); phase_sunshafts(); }
 	}
 
 	// From here to post_chain_end, passes that draw into rt_Color and copied it into rt_Generic_0 exchange them instead
 	post_chain_begin();
 
-	if (RImplementation.o.ssfx_fog && ps_ssfx_fog_scattering > 0)
+#ifdef USE_DX12
+	const bool rt_fog_skip = ps_rtx_fog_no_screen && rtx::fog_active();
+#else
+	const bool rt_fog_skip = false;
+#endif
+	if (!rt_fog_skip && RImplementation.o.ssfx_fog && ps_ssfx_fog_scattering > 0)
 	{
 		{ PIX_EVENT(phase_ssfx_fog_scattering); phase_ssfx_fog_scattering(); }
 	}

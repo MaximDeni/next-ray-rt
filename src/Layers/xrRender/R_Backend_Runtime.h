@@ -189,6 +189,10 @@ IC void CBackend::set_Element(ShaderElement* S, u32 pass)
 	set_CS(P.cs);
 #endif
 #endif	//	USE_DX10
+	const u8 prev_particle_cls = rtx_particle_class;
+	rtx_particle_class = P.rtx_particle_class;
+	if (rtx_particle_class != prev_particle_cls && ctable == &*P.constants)
+		ctable = nullptr; // RTX: BLEND and ADD particle passes share P.constants; force rtx_particle update
 	set_Constants(P.constants);
 	set_Textures(P.T);
 #ifdef _EDITOR

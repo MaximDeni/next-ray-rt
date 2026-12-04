@@ -757,6 +757,9 @@ public:
 	}
 };
 // RTX (r4_rtx.cpp): rt_enable, rt_debug_view, rt_trees, rt_dyn, rt_rebuild, rt_reload_shaders, rt_stats
+extern int ps_rtx_mat_classes, ps_rtx_mat_raster, ps_rtx_mat_metal, ps_rtx_mat_metal_hud;
+extern float ps_rtx_mat_rough_bias, ps_rtx_mat_rough_contrast, ps_rtx_mat_metal_bias, ps_rtx_mat_metal_contrast, ps_rtx_mat_hud_metal_bias, ps_rtx_mat_hud_metal_contrast;
+extern float ps_rtx_mat_detail;
 extern int ps_rtx_enable;
 extern int ps_rtx_rr, ps_rtx_rr_full, ps_rtx_wind_rebuild, ps_rtx_primary_shared;
 extern int ps_rtx_debug_view;
@@ -777,6 +780,16 @@ extern int ps_rtx_sun;
 extern int ps_rtx_sun_soft;
 extern int ps_rtx_sun_denoiser;
 extern int ps_rtx_lights;
+extern int ps_rtx_lights_grid;
+extern int ps_rtx_emissive;
+extern int ps_rtx_emissive_lights;
+extern int ps_rtx_emissive_lights_max;
+extern int ps_rtx_restir_di;
+extern int ps_rtx_restir_candidates;
+extern int ps_rtx_restir_spatial;
+extern int ps_rtx_restir_spatial_bias;
+extern int ps_rtx_lights_unshadowed;
+extern int ps_rtx_lights_unshadowed_max;
 extern int ps_rtx_lights_soft;
 extern float ps_rtx_light_radius;
 extern float ps_rtx_light_exclude;
@@ -800,6 +813,7 @@ extern int ps_rtx_gi_lights;
 extern float ps_rtx_gi_hemi;
 extern float ps_rtx_gi_flora, ps_rtx_gi_flora_shade, ps_rtx_gi_contrast;
 extern int ps_rtx_gi_pixel;
+extern int ps_rtx_gi_hud;
 extern int ps_rtx_gi_pixel_half;
 extern int ps_rtx_gi_pixel_rays;
 extern float ps_rtx_sharc_scale;
@@ -813,6 +827,7 @@ extern int ps_rtx_gi_probes_per_frame_px;
 extern int ps_rtx_gi_lights_max;
 extern int ps_rtx_gi_lights_player;
 extern int ps_rtx_refl;
+extern int ps_rtx_refl_rough_rt;
 extern int ps_rtx_refl_half;
 extern float ps_rtx_refl_max_roughness;
 extern float ps_rtx_refl_smooth;
@@ -854,11 +869,30 @@ extern float ps_rtx_fog_sun;
 extern float ps_rtx_fog_tint;
 extern float ps_rtx_fog_bright;
 extern int ps_rtx_fog_shafts;
+extern int ps_rtx_fog_no_screen;
+extern int ps_rtx_legacy_gate;
+extern int ps_rtx_gi_flora_rt;
+extern int ps_rtx_rain;
+extern int ps_rtx_particles;
+extern int ps_rtx_particles_lit;
+extern int ps_rtx_rain_lit;
+extern float ps_rtx_particles_gain;
+extern int ps_rtx_particles_lights;
+extern int ps_rtx_particles_debug;
+extern int ps_rtx_ls, ps_rtx_ls_tm, ps_rtx_ls_view, ps_rtx_gi_probe_sky;
+extern float ps_rtx_ls_ev, ps_rtx_ls_white, ps_rtx_ls_contrast, ps_rtx_ls_sat, ps_rtx_ls_temp, ps_rtx_ls_tint;
+extern float ps_rtx_ls_curve[8];
+extern float ps_rtx_gi_sky_cie, ps_rtx_fog_haze;
 namespace rtx
 {
 void rebuild();
 void reload_shaders();
 void stats();
+void mat_dump();
+void mat_reload();
+void mat_mark();
+void mat_edit(LPCSTR args);
+LPCSTR mat_mark_last();
 }
 // RTX: reflection quality presets; they set rt_refl_half, rt_refl_water_half and rt_refl_max_roughness
 // (each can still be changed after). 0: world + water at half resolution, rays up to roughness 0.4;
@@ -888,6 +922,38 @@ class CCC_RtxReloadShaders : public IConsole_Command
 public:
 	CCC_RtxReloadShaders(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
 	virtual void Execute(LPCSTR args) { rtx::reload_shaders(); }
+};
+class CCC_RtxMatDump : public IConsole_Command
+{
+public:
+	CCC_RtxMatDump(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	void Execute(LPCSTR args) override { rtx::mat_dump(); }
+};
+// RTX: rt_mat_mark marks the surface under the crosshair as a bad metalness result (again: unmarks); its status is
+// the last result, read by the MCM key script through get_console():get_string("rt_mat_mark")
+class CCC_RtxMatMark : public IConsole_Command
+{
+public:
+	CCC_RtxMatMark(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	void Execute(LPCSTR args) override { rtx::mat_mark(); }
+	void Status(TStatus& S) override { xr_strcpy(S, rtx::mat_mark_last()); }
+	void Save(IWriter*) override {}
+};
+// RTX: rt_mat_edit <pick|confirm|set ...|save|report|reset|cancel|recipes|hud|hudsel i>, the F8 editor's engine side;
+// its status is the last answer (get_console():get_string("rt_mat_edit"))
+class CCC_RtxMatEdit : public IConsole_Command
+{
+public:
+	CCC_RtxMatEdit(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	void Execute(LPCSTR args) override { rtx::mat_edit(args); }
+	void Status(TStatus& S) override { xr_strcpy(S, rtx::mat_mark_last()); }
+	void Save(IWriter*) override {}
+};
+class CCC_RtxMatReload : public IConsole_Command
+{
+public:
+	CCC_RtxMatReload(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+	void Execute(LPCSTR args) override { rtx::mat_reload(); }
 };
 class CCC_RtxStats : public IConsole_Command
 {
@@ -1683,7 +1749,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "rt_primary_shared", &ps_rtx_primary_shared, 0, 1); // RTX: one shared primary ray per pixel
 	CMD4(CCC_Integer, "rt_wind_rebuild", &ps_rtx_wind_rebuild, 0, 240); // RTX: frames between full rebuilds of wind tree BLAS
 	CMD4(CCC_Integer, "rt_rr_full", &ps_rtx_rr_full, 0, 1); // RTX: under RR, GI/AO/reflections at render resolution
-	CMD4(CCC_IntegerNotSaved, "rt_debug_view", &ps_rtx_debug_view, 0, 13); // RTX: debug views (r4_rtx.h, 11: RTAO, 12: reflection-hit material, 13: HUD classification)
+	CMD4(CCC_IntegerNotSaved, "rt_debug_view", &ps_rtx_debug_view, 0, 17); // RTX: debug views (r4_rtx.h, 11: RTAO, 12: reflection-hit material, 13: HUD classification)
 	CMD4(CCC_Integer, "rt_trees", &ps_rtx_trees, 0, 1); // RTX: trees in the traced scene
 	CMD4(CCC_Integer, "rt_dyn", &ps_rtx_dyn, 0, 1); // RTX: dynamic objects in the traced scene
 	CMD4(CCC_Float, "rt_dyn_radius", &ps_rtx_dyn_radius, 5.f, 300.f); // RTX: dynamic collection radius (m)
@@ -1698,12 +1764,37 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "rt_wind_trees_radius", &ps_rtx_wind_trees_radius, 5.f, 200.f); // RTX: deformed trees radius (m)
 	CMD4(CCC_Integer, "rt_wind_trees_max", &ps_rtx_wind_trees_max, 0, 1024); // RTX: max deformed trees per frame
 	CMD1(CCC_RtxRebuild, "rt_rebuild"); // RTX: build the level's scene again
+	CMD4(CCC_Integer, "rt_mat_metal", &ps_rtx_mat_metal, 0, 1); // RTX: approximate metalness by recipe (rt_materials.ltx)
+	CMD4(CCC_Integer, "rt_mat_metal_hud", &ps_rtx_mat_metal_hud, 0, 1); // RTX: the same on the hands and weapon
+	CMD1(CCC_RtxMatMark, "rt_mat_mark"); // RTX: player's mark of a bad metalness result under the crosshair
+	CMD1(CCC_RtxMatEdit, "rt_mat_edit"); // RTX: the F8 material editor
+	CMD4(CCC_Float, "rt_mat_rough_bias", &ps_rtx_mat_rough_bias, -1.f, 1.f); // RTX: world roughness balance
+	CMD4(CCC_Float, "rt_mat_rough_contrast", &ps_rtx_mat_rough_contrast, 0.f, 2.f); // RTX: world roughness contrast
+	CMD4(CCC_Float, "rt_mat_metal_bias", &ps_rtx_mat_metal_bias, -1.f, 1.f); // RTX: world metalness balance
+	CMD4(CCC_Float, "rt_mat_metal_contrast", &ps_rtx_mat_metal_contrast, 0.f, 2.f); // RTX: world metalness contrast
+	CMD4(CCC_Float, "rt_mat_hud_metal_bias", &ps_rtx_mat_hud_metal_bias, -1.f, 1.f); // RTX: weapon metalness balance
+	CMD4(CCC_Float, "rt_mat_hud_metal_contrast", &ps_rtx_mat_hud_metal_contrast, 0.f, 2.f); // RTX: weapon metalness contrast
+	CMD4(CCC_Integer, "rt_mat_classes", &ps_rtx_mat_classes, 0, 1);
+	CMD4(CCC_Float, "rt_mat_detail", &ps_rtx_mat_detail, 0.f, 2.f);
+	CMD4(CCC_Integer, "rt_mat_raster", &ps_rtx_mat_raster, 0, 1);
+	CMD1(CCC_RtxMatDump, "rt_mat_dump");
+	CMD1(CCC_RtxMatReload, "rt_mat_reload");
 	CMD1(CCC_RtxStats, "rt_stats"); // RTX: log dynamic scene stats
 	CMD4(CCC_Integer, "rt_sun", &ps_rtx_sun, 0, 1); // RTX: ray traced sun shadows
 	CMD4(CCC_Integer, "rt_sun_soft", &ps_rtx_sun_soft, 0, 1); // RTX: soft sun shadows (penumbra + denoiser)
 	CMD4(CCC_Integer, "rt_sun_denoiser", &ps_rtx_sun_denoiser, 0, 1); // RTX: soft sun shadow denoiser (0 = legacy temporal+spatial, 1 = NVIDIA NRD SIGMA)
 	CMD4(CCC_Float, "rt_sun_angle", &ps_rtx_sun_angle, 0.05f, 10.f); // RTX: angular sun diameter (degrees)
 	CMD4(CCC_Integer, "rt_lights", &ps_rtx_lights, 0, 1); // RTX: ray traced shadows of all shadowed spot and point lights
+	CMD4(CCC_Integer, "rt_lights_grid", &ps_rtx_lights_grid, 0, 1); // RTX: unified light buffer + world grid + RIS + secondary GGX
+	CMD4(CCC_Integer, "rt_emissive", &ps_rtx_emissive, 0, 1); // RTX: emissive surfaces in secondary hits (reflections, SHaRC, DDGI)
+	CMD4(CCC_Integer, "rt_emissive_lights", &ps_rtx_emissive_lights, 0, 1); // RTX: sample emissive meshes as area lights
+	CMD4(CCC_Integer, "rt_emissive_lights_max", &ps_rtx_emissive_lights_max, 0, 128); // RTX: max emissive area lights per frame
+	CMD4(CCC_Integer, "rt_restir_di", &ps_rtx_restir_di, 0, 1); // RTX: ReSTIR DI direct lighting replacing per-lamp raster accum
+	CMD4(CCC_Integer, "rt_restir_candidates", &ps_rtx_restir_candidates, 4, 32); // RTX: initial RIS candidates per pixel
+	CMD4(CCC_Integer, "rt_restir_spatial", &ps_rtx_restir_spatial, 0, 2); // RTX: ReSTIR spatial reuse iterations
+	CMD4(CCC_Integer, "rt_restir_spatial_bias", &ps_rtx_restir_spatial_bias, 0, 1); // RTX: ReSTIR spatial bias correction (0=Basic, 1=Ray traced)
+	CMD4(CCC_Integer, "rt_lights_unshadowed", &ps_rtx_lights_unshadowed, 0, 1); // RTX: ray traced shadows for unshadowed point/spot lights
+	CMD4(CCC_Integer, "rt_lights_unshadowed_max", &ps_rtx_lights_unshadowed_max, 0, 64); // RTX: max unshadowed lights traced per call
 	CMD4(CCC_Integer, "rt_lights_soft", &ps_rtx_lights_soft, 0, 1); // RTX: soft shadows of the most important lights (penumbra by size, denoised)
 	CMD4(CCC_Float, "rt_light_radius", &ps_rtx_light_radius, 0.001f, 2.f); // RTX: radius of a light's disc (m); spots x0.5, point lights x0.7 (capped at 0.35 m)
 	CMD4(CCC_Float, "rt_light_player_eye", &ps_rtx_light_player_eye, 0.f, 1.f); // RTX: torch shadows cast from nearer the eye
@@ -1720,6 +1811,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "rt_gi_intensity", &ps_rtx_gi_intensity, 0.f, 3.f); // RTX: DDGI irradiance scale
 	CMD4(CCC_Integer, "rt_gi_brdf", &ps_rtx_gi_brdf, 0, 1); // RTX: 1 = probe light through the ambient BRDF, 0 = legacy replacement of hdiffuse
 	CMD4(CCC_Integer, "rt_gi_pixel", &ps_rtx_gi_pixel, 0, 1); // RTX: per-pixel indirect diffuse with the SHaRC cache
+	CMD4(CCC_Integer, "rt_gi_hud", &ps_rtx_gi_hud, 0, 1); // RTX: indirect RT light for HUD hands and weapon
 	CMD4(CCC_Integer, "rt_gi_pixel_half", &ps_rtx_gi_pixel_half, 0, 1);
 	CMD4(CCC_Integer, "rt_gi_pixel_rays", &ps_rtx_gi_pixel_rays, 1, 4);
 	CMD4(CCC_Float, "rt_sharc_scale", &ps_rtx_sharc_scale, 5.f, 500.f);
@@ -1741,6 +1833,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "rt_gi_ambient", &ps_rtx_gi_ambient, 0.f, 2.f); // RTX: share of the flat ambient colour kept with rt_gi 1
 	CMD4(CCC_Vector3, "rt_sun_bias", &ps_rtx_sun_bias, Fvector3().set(0.f, 0.f, 10.f), Fvector3().set(1.f, 0.1f, 5000.f)); // RTX: offset x + depth*y, ray length z
 	CMD4(CCC_Integer, "rt_refl", &ps_rtx_refl, 0, 1); // RTX: glossy ray traced reflections (independent of SSS SSR)
+	CMD4(CCC_Integer, "rt_refl_rough_rt", &ps_rtx_refl_rough_rt, 0, 1); // RTX: rough specular and interiors from DDGI/SHaRC + sky visibility
 	CMD4(CCC_Integer, "rt_refl_half", &ps_rtx_refl_half, 0, 1); // RTX: trace reflections at half resolution (1) or full (0)
 	CMD4(CCC_Float, "rt_refl_max_roughness", &ps_rtx_refl_max_roughness, 0.05f, 1.0f); // RTX: cost cutoff above which cube fallback is used
 	CMD4(CCC_Float, "rt_refl_smooth", &ps_rtx_refl_smooth, -1.0f, 1.0f); // RTX: world roughness (-1 matte .. 0 GAMMA .. 1 mirror)
@@ -1749,7 +1842,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "rt_refl_weapon_smooth", &ps_rtx_refl_weapon_smooth, -1.0f, 1.0f); // RTX: HUD weapon roughness (-1 .. 0 .. 1)
 	CMD4(CCC_Float, "rt_refl_weapon_metal", &ps_rtx_refl_weapon_metal, -1.0f, 1.0f); // RTX: HUD weapon reflectivity F0 (-1 .. 0 .. 1)
 	CMD4(CCC_Float, "rt_refl_weapon", &ps_rtx_refl_weapon, 0.0f, 4.0f); // RTX: HUD weapon reflection multiplier
-	CMD4(CCC_IntegerNotSaved, "rt_refl_debug", &ps_rtx_refl_debug, 0, 4); // RTX: 0 off, 1 rough, 2 energy/weight, 3 F0, 4 raw RT radiance (water: reflection only)
+	CMD4(CCC_IntegerNotSaved, "rt_refl_debug", &ps_rtx_refl_debug, 0, 5); // RTX: 0 off, 1 rough, 2 energy/weight, 3 F0, 4 raw RT radiance (water: reflection only)
 	CMD4(CCC_Integer, "rt_refl_water", &ps_rtx_refl_water, 0, 1); // RTX: ray traced water reflections in place of the SSS water SSR
 	CMD4(CCC_Integer, "rt_refl_water_half", &ps_rtx_refl_water_half, 0, 1); // RTX: water reflection rays at half resolution
 	CMD4(CCC_Float, "rt_refl_water_intensity", &ps_rtx_refl_water_intensity, 0.0f, 4.0f); // RTX: water reflection weight multiplier (1 = SSS Fresnel)
@@ -1786,6 +1879,36 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "rt_fog_tint", &ps_rtx_fog_tint, 0.0f, 1.0f); // RTX: weather fog colour's hue in the fog's light
 	CMD4(CCC_Float, "rt_fog_bright", &ps_rtx_fog_bright, 0.0f, 4.0f); // RTX: overall brightness of the fog's light
 	CMD4(CCC_Integer, "rt_fog_shafts", &ps_rtx_fog_shafts, 0, 1); // RTX: sun shafts integrated in the fog's march (0: Atmospherics marches the grid)
+	CMD4(CCC_Integer, "rt_fog_no_screen", &ps_rtx_fog_no_screen, 0, 1); // RTX: skip screen-space sunshafts and fog scattering while RT fog is active
+	CMD4(CCC_Integer, "rt_legacy_gate", &ps_rtx_legacy_gate, 0, 1); // RTX: skip legacy HDAO/SSAO and r2_gi while RTAO/RTGI are active
+	CMD4(CCC_Integer, "rt_gi_flora_rt", &ps_rtx_gi_flora_rt, 0, 1); // RTX: honest RT flora mode (no raster sky mix, no baked vis, RT sky irradiance contrast)
+	CMD4(CCC_Integer, "rt_rain", &ps_rtx_rain, 0, 1); // RTX: 1/4-res RT rain exposure replacing the orthographic rain shadow map
+	CMD4(CCC_Integer, "rt_particles", &ps_rtx_particles, 0, 1); // RTX: forward alpha-blend particle/rain RT classification & hook
+	CMD4(CCC_Integer, "rt_particles_lit", &ps_rtx_particles_lit, 0, 1); // RTX: sun/DDGI/sky lighting on alpha-blend particles
+	CMD4(CCC_Integer, "rt_rain_lit", &ps_rtx_rain_lit, 0, 1); // RTX: sun/DDGI/sky lighting on rain streaks
+	CMD4(CCC_Float, "rt_particles_gain", &ps_rtx_particles_gain, 0.f, 4.f); // RTX: calibration multiplier for particle RT lighting
+	CMD4(CCC_Integer, "rt_particles_lights", &ps_rtx_particles_lights, 0, 1); // RTX: local lights and flashlight on particles and rain
+	CMD4(CCC_Integer, "rt_particles_debug", &ps_rtx_particles_debug, 0, 1); // RTX: magenta lit particles, cyan lit rain
+	CMD4(CCC_Integer, "rt_ls", &ps_rtx_ls, 0, 1); // RTX: lighting studio grading (defaults = GAMMA tonemap)
+	CMD4(CCC_Float, "rt_ls_ev", &ps_rtx_ls_ev, -4.f, 4.f); // RTX: exposure compensation, EV
+	CMD4(CCC_Integer, "rt_ls_tm", &ps_rtx_ls_tm, 0, 2); // RTX: 0 GAMMA, 1 AgX, 2 Khronos PBR Neutral
+	CMD4(CCC_Float, "rt_ls_white", &ps_rtx_ls_white, 1.f, 40.f); // RTX: GAMMA tonemap white point
+	CMD4(CCC_Float, "rt_ls_contrast", &ps_rtx_ls_contrast, 0.5f, 2.f); // RTX: contrast around mid grey
+	CMD4(CCC_Float, "rt_ls_sat", &ps_rtx_ls_sat, 0.f, 2.f); // RTX: saturation
+	CMD4(CCC_Float, "rt_ls_temp", &ps_rtx_ls_temp, -1.f, 1.f); // RTX: white balance temperature
+	CMD4(CCC_Float, "rt_ls_tint", &ps_rtx_ls_tint, -1.f, 1.f); // RTX: white balance tint
+	CMD4(CCC_IntegerNotSaved, "rt_ls_view", &ps_rtx_ls_view, 0, 2); // RTX: 0 final, 1 direct, 2 indirect
+	CMD4(CCC_Float, "rt_ls_c0", &ps_rtx_ls_curve[0], 0.f, 1.f); // RTX: display curve point 0/7
+	CMD4(CCC_Float, "rt_ls_c1", &ps_rtx_ls_curve[1], 0.f, 1.f); // RTX: display curve point 1/7
+	CMD4(CCC_Float, "rt_ls_c2", &ps_rtx_ls_curve[2], 0.f, 1.f); // RTX: display curve point 2/7
+	CMD4(CCC_Float, "rt_ls_c3", &ps_rtx_ls_curve[3], 0.f, 1.f); // RTX: display curve point 3/7
+	CMD4(CCC_Float, "rt_ls_c4", &ps_rtx_ls_curve[4], 0.f, 1.f); // RTX: display curve point 4/7
+	CMD4(CCC_Float, "rt_ls_c5", &ps_rtx_ls_curve[5], 0.f, 1.f); // RTX: display curve point 5/7
+	CMD4(CCC_Float, "rt_ls_c6", &ps_rtx_ls_curve[6], 0.f, 1.f); // RTX: display curve point 6/7
+	CMD4(CCC_Float, "rt_ls_c7", &ps_rtx_ls_curve[7], 0.f, 1.f); // RTX: display curve point 7/7
+	CMD4(CCC_Float, "rt_gi_sky_cie", &ps_rtx_gi_sky_cie, 0.f, 1.f); // RTX: overcast sky gradient in GI rays
+	CMD4(CCC_Integer, "rt_gi_probe_sky", &ps_rtx_gi_probe_sky, 0, 1); // RTX: probes read the visible sky
+	CMD4(CCC_Float, "rt_fog_haze", &ps_rtx_fog_haze, 0.f, 0.02f); // RTX: extra clear-air extinction, 1/m
 	CMD1(CCC_RtxReloadShaders, "rt_reload_shaders"); // RTX: compile bin\rtx\*.hlsl again
 	CMD2(CCC_Dx12Threaded, "r__dx12_threaded", &ps_r__dx12_threaded);
 	CMD4(CCC_Integer, "r__dx12_gpu_pacing", &ps_r__dx12_gpu_pacing, 0, 1);

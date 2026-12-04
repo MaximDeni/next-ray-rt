@@ -174,8 +174,8 @@ void CRenderTarget::accum_spot(light* L)
 		RCache.set_c("m_shadow", m_Shadow);
 #ifdef USE_DX12
 		{
-			// RTX: the patched accum_base.ps reads the shared ray traced mask (light_trace ran for this light) in place of the shadow map
-			const bool rtx_mask = L->flags.bShadow && _id != SE_L_UNSHADOWED && rtx::light_mask(L);
+			// RTX: the patched accum_base.ps reads the shared ray traced mask (light_trace ran for this light)
+			const bool rtx_mask = rtx::light_mask(L) && (L->flags.bShadow ? (_id != SE_L_UNSHADOWED) : (ps_rtx_lights_unshadowed != 0));
 			RCache.set_c("rtx_light", rtx_mask ? 1.f : 0.f, 0.f, 0.f, 0.f);
 		}
 #endif

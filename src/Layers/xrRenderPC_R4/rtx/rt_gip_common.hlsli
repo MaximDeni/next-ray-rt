@@ -45,7 +45,7 @@ cbuffer GipConstants : register(b0)
 // g_aux2 bit 1 (rt_gi_shade 32) falls back to the old ambient cubemap for comparison
 float3 rt_gi_sky_miss(float3 dir)
 {
-	return (g_aux2 & 2u) != 0u ? rt_sky_probe_radiance(dir) : rt_sky_visible(dir, 5.0f, 1.0f);
+	return ((g_aux2 & 2u) != 0u ? rt_sky_probe_radiance(dir) : rt_sky_visible(dir, 5.0f, 1.0f)) * rt_sky_cie_weight(dir);
 }
 
 // RTX, after NVIDIA's advice (SHARC issue #7): the cache keeps only the light that arrived from further along the
@@ -141,6 +141,7 @@ bool gip_trace(float3 origin, float3 dir, float tmax, uint mask, uint ray_flags,
 		surf.albedo = 0.18f; // no material: neutral grey instead of black
 		surf.normal = -dir;
 	}
+	rt_gi_material(surf);
 	if (inst == 0xFFFFFEu)
 		surf.flags |= kGeomDyn;
 	return true;
@@ -293,6 +294,7 @@ bool gip_primary(uint2 full_xy, bool gbuf, out HitSurface surf, out float3 pos, 
 		if (inst == 0xFFFFFEu)
 			surf.flags |= kGeomDyn;
 	}
+	if (!use_shared) rt_gi_material(surf);
 	const float pull = 0.01f + t * 0.0005f;
 	pos = g_cam_pos + dir * (t - pull) + surf.normal * pull;
 	return true;

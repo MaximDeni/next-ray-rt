@@ -8,6 +8,9 @@
 #include "../xrRender/dxRenderDeviceRender.h"
 
 #include "../xrRender/tss.h"
+#ifdef USE_DX12
+#include "dx10StateUtils.h"
+#endif
 
 void fix_texture_name(LPSTR fn);
 
@@ -264,13 +267,69 @@ void CBlender_Compile::r_End()
 {
 	SetMapping();
 	dest.constants = DEV->_CreateConstantTable(ctable);
+#ifdef USE_DX12
+	// RTX: classify forward alpha-blend receiver particles (1) and rain streaks (2); keep additive/distort/mul/deffer/model meshes at 0.
+	dest.rtx_particle_class = 0;
+	if (dest.vs && dest.ps && SH && !SH->flags.bDistort)
+	{
+		D3D_BLEND_DESC bd;
+		dx10StateUtils::ResetDescription(bd);
+		RS.GetContainer().UpdateDesc(bd);
+		const bool is_alpha_blend =
+			bd.RenderTarget[0].BlendEnable &&
+			bd.RenderTarget[0].SrcBlend == D3D_BLEND_SRC_ALPHA &&
+			bd.RenderTarget[0].DestBlend == D3D_BLEND_INV_SRC_ALPHA;
+		if (is_alpha_blend)
+		{
+			auto strip_name = [](const char* raw, string_path& out) {
+				xr_strcpy(out, raw);
+				if (char* p = strchr(out, '('))
+					*p = 0;
+				const size_t n = xr_strlen(out);
+				if (n >= 2 && out[n - 2] == '_' && out[n - 1] >= '0' && out[n - 1] <= '9')
+					out[n - 2] = 0;
+			};
+			string_path vs_name, ps_name;
+			strip_name(dest.vs->cName.c_str(), vs_name);
+			strip_name(dest.ps->cName.c_str(), ps_name);
+			if (!stricmp(vs_name, "particle") &&
+			    (!stricmp(ps_name, "particle") || !stricmp(ps_name, "particle_hard") ||
+			     !stricmp(ps_name, "particleTGZ") || !stricmp(ps_name, "particle_hard_TGZ")))
+			{
+				dest.rtx_particle_class = 1;
+			}
+			else if (!stricmp(vs_name, "effects_rain") && !stricmp(ps_name, "effects_rain"))
+			{
+				dest.rtx_particle_class = 2;
+			}
+			if (dest.rtx_particle_class != 0)
+			{
+				static u32 s_logged_cls = 0;
+				if (!(s_logged_cls & dest.rtx_particle_class))
+				{
+					s_logged_cls |= dest.rtx_particle_class;
+					Msg("* RTX (058): pass classified class=%u (vs=%s, ps=%s)", dest.rtx_particle_class, vs_name, ps_name);
+				}
+			}
+		}
+	}
+	if (dest.rtx_particle_class != 0)
+	{
+		r_dx10Sampler("smp_rtlinear");
+		r_dx10Sampler("smp_linear");
+	}
+#endif
 	dest.state = DEV->_CreateState(RS.GetContainer());
 #ifdef USE_DX12
 	// RTX: a pass whose shaders read the ray traced fog or sun visibility gets the texture, also the passes
 	// that .s scripts in the game's archives build (water, fog portals, LQ models, the volumetric sun)
 	{
 		static const char* kRtxTex[][2] = { { "s_rtx_fog", "$user$rtx_fog" }, { "s_rtx_vol", "$user$rtx_vol" },
-		                                    { "s_rtx_haze", "$user$rtx_haze" }, { "s_rtx_fog_far", "$user$rtx_fog_far" } };
+		                                    { "s_rtx_haze", "$user$rtx_haze" }, { "s_rtx_fog_far", "$user$rtx_fog_far" },
+		                                    { "s_rtx_gi_irr", "$user$rtx_gi_irr" }, { "s_rtx_gi_dist", "$user$rtx_gi_dist" },
+		                                    { "s_rtx_gi_state", "$user$rtx_gi_state" },
+		                                    { "s_rtx_part_lights", "$user$rtx_part_lights" },
+		                                    { "s_rtx_rain_lights", "$user$rtx_rain_lights" } };
 		for (const auto& e : kRtxTex)
 		{
 			R_constant* C = ctable.get(e[0]);

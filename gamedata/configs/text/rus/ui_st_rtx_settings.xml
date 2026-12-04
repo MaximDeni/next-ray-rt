@@ -3,6 +3,192 @@
 	<string id="ui_mcm_menu_rtx">
 		<text>Трассировка лучей (RT)</text>
 	</string>
+	<string id="ui_rtx_me_tab_world">
+		<text>Под прицелом</text>
+	</string>
+	<string id="ui_rtx_me_tab_hud">
+		<text>Оружие в руках</text>
+	</string>
+	<string id="ui_rtx_me_part">
+		<text>Деталь</text>
+	</string>
+	<string id="ui_rtx_me_recipe">
+		<text>Рецепт</text>
+	</string>
+	<string id="ui_rtx_me_recipe_config">
+		<text>как в конфиге</text>
+	</string>
+	<string id="ui_rtx_me_class">
+		<text>Класс</text>
+	</string>
+	<string id="ui_rtx_me_rough_bias">
+		<text>Шероховатость: баланс</text>
+	</string>
+	<string id="ui_rtx_me_rough_contrast">
+		<text>Шероховатость: контраст</text>
+	</string>
+	<string id="ui_rtx_me_metal_bias">
+		<text>Металл: баланс</text>
+	</string>
+	<string id="ui_rtx_me_metal_contrast">
+		<text>Металл: контраст</text>
+	</string>
+	<string id="ui_rtx_me_show_metal">
+		<text>Маска металла</text>
+	</string>
+	<string id="ui_rtx_me_show_rough">
+		<text>Шероховатость</text>
+	</string>
+	<string id="ui_rtx_me_save">
+		<text>Сохранить</text>
+	</string>
+	<string id="ui_rtx_me_report">
+		<text>Сообщить о проблеме</text>
+	</string>
+	<string id="ui_rtx_me_reset">
+		<text>Сброс</text>
+	</string>
+	<string id="ui_rtx_me_cancel">
+		<text>Отмена</text>
+	</string>
+	<string id="ui_rtx_me_hint">
+		<text>Настройка относится ко всей текстуре: она меняется везде, где эта текстура используется.</text>
+	</string>
+	<string id="ui_rtx_me_nothing">
+		<text>Ничего не выбрано</text>
+	</string>
+	<string id="ui_rtx_me_info_hud">
+		<text>Оружие в руках: ползунки оружия в «Отражениях» действуют поверх</text>
+	</string>
+	<string id="ui_rtx_me_pick_part">
+		<text>Выберите деталь в списке, она обведётся контуром</text>
+	</string>
+	<string id="ui_rtx_me_no_hud">
+		<text>Нет модели в руках (нужны RT-тени рук)</text>
+	</string>
+	<string id="ui_rtx_me_picking">
+		<text>наведите прицел и нажмите клавишу ещё раз (Esc — выход)</text>
+	</string>
+	<string id="ui_rtx_me_saved">
+		<text>сохранено</text>
+	</string>
+	<string id="ui_rtx_me_reported">
+		<text>записано в отчёт (материал не изменён)</text>
+	</string>
+	<string id="ui_rtx_me_rough_header">
+		<text>Шероховатость — уровни по блеску текстуры</text>
+	</string>
+	<string id="ui_rtx_me_metal_header">
+		<text>Металл</text>
+	</string>
+	<string id="ui_rtx_me_g_lo">
+		<text>Блеск: чёрная точка</text>
+	</string>
+	<string id="ui_rtx_me_g_hi">
+		<text>Блеск: белая точка</text>
+	</string>
+	<string id="ui_rtx_me_gamma">
+		<text>Блеск: гамма</text>
+	</string>
+	<string id="ui_rtx_me_r_lo">
+		<text>Самая гладкая</text>
+	</string>
+	<string id="ui_rtx_me_r_hi">
+		<text>Самая грубая</text>
+	</string>
+	<string id="ui_rtx_me_strength">
+		<text>Сила текстуры</text>
+	</string>
+	<string id="ui_rtx_me_prior">
+		<text>Базовый металл</text>
+	</string>
+	<string id="ui_rtx_me_gw">
+		<text>Опора на блеск</text>
+	</string>
+	<string id="ui_rtx_me_thr">
+		<text>Порог блеска</text>
+	</string>
+	<string id="ui_rtx_me_soft">
+		<text>Мягкость порога</text>
+	</string>
+	<string id="ui_rtx_me_rust">
+		<text>Подавление ржавчины</text>
+	</string>
+	<string id="ui_rtx_me_dark">
+		<text>Тёмное — не металл</text>
+	</string>
+	<string id="ui_rtx_me_metal_off">
+		<text>Металл выкл.</text>
+	</string>
+	<string id="ui_rtx_me_copy">
+		<text>На всю папку</text>
+	</string>
+	<string id="ui_rtx_me_copied">
+		<text>настройка скопирована в</text>
+	</string>
+	<string id="ui_rtx_me_copy_nothing">
+		<text>сначала измените настройку</text>
+	</string>
+	<string id="ui_rtx_me_hist_none">
+		<text>Гистограмма: текстура не видна или без блеска</text>
+	</string>
+	<string id="ui_rtx_me_hist_range">
+		<text>Блеск видимых пикселей (10-90 %):</text>
+	</string>
+	<string id="ui_rtx_me_no_recipe">
+		<text>нет (металл по классу; ползунки металла включат trim)</text>
+	</string>
+	<string id="ui_rtx_me_pv_title">
+		<text>Текстура 2D</text>
+	</string>
+	<string id="ui_rtx_me_pv_albedo">
+		<text>Цвет</text>
+	</string>
+	<string id="ui_rtx_me_pv_gloss">
+		<text>Блеск</text>
+	</string>
+	<string id="ui_rtx_me_pv_metal">
+		<text>Металл</text>
+	</string>
+	<string id="ui_rtx_me_pv_rough">
+		<text>Шерох.</text>
+	</string>
+	<string id="ui_rtx_me_bright">
+		<text>Яркость металла</text>
+	</string>
+	<string id="ui_rtx_me_click_hint">
+		<text>Клик по объекту или детали оружия — выбрать её</text>
+	</string>
+	<string id="ui_rtx_me_click_none">
+		<text>под курсором нет поверхности с текстурой</text>
+	</string>
+	<string id="ui_rtx_me_note_cap">
+		<text>Проблема</text>
+	</string>
+	<string id="ui_rtx_me_cat_material">
+		<text>Материал</text>
+	</string>
+	<string id="ui_rtx_me_cat_shadows">
+		<text>Тени</text>
+	</string>
+	<string id="ui_rtx_me_cat_reflections">
+		<text>Отражения</text>
+	</string>
+	<string id="ui_rtx_me_cat_gi">
+		<text>Непрямой свет (GI)</text>
+	</string>
+	<string id="ui_rtx_me_cat_light">
+		<text>Освещение</text>
+	</string>
+	<string id="ui_rtx_me_cat_fog">
+		<text>Туман</text>
+	</string>
+	<string id="ui_rtx_me_cat_other">
+		<text>Другое</text>
+	</string>
+	<string id="ui_rtx_mat_mark_msg">
+		<text>Материал</text>
+	</string>
 	<string id="ui_mcm_rtx_about">
 		<text>Настройки трассировки лучей. Применяются сразу и сохраняются в user.ltx. Наведите мышь на название, чтобы прочитать пояснение.</text>
 	</string>
@@ -227,6 +413,82 @@
 	</string>
 	<string id="ui_mcm_rtx_rt_ao_gi_desc">
 		<text>Доля AO там, где работает попиксельный GI: он сам затеняет углы. 1 — углы затеняются дважды.\nПо умолчанию: 0,25. Команда консоли: rt_ao_gi</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_materials">
+		<text>Материалы</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_classes">
+		<text>Материалы поверхностей</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_classes_desc">
+		<text>Классы поверхностей задают шероховатость и металл для отражений, GI и освещения GAMMA. Включите также детали и материалы в бликах. Выключение любого из трёх пунктов возвращает прежнюю модель материалов (032). Без перезапуска.\nПо умолчанию: выкл.. Команда консоли: rt_mat_classes</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_detail">
+		<text>Детали шероховатости из текстуры</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_detail_desc">
+		<text>Сила мелкой вариации вокруг шероховатости класса из альбедо. 1 — обычная сила, 0 — вся новая модель выключена, прежний вид 032. Нужны оба соседних переключателя. Без перезапуска.\nПо умолчанию: 1. Команда консоли: rt_mat_detail</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_raster">
+		<text>Материалы в бликах солнца и ламп</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_raster_desc">
+		<text>Общая шероховатость для RT-отражений, кубмап и бликов солнца и ламп GAMMA. До приёмки выключено. Для новой модели нужны все три пункта; выключение любого возвращает прежний вид 032. Без перезапуска.\nПо умолчанию: выкл.. Команда консоли: rt_mat_raster</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal">
+		<text>Металл по текстуре</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_desc">
+		<text>Приблизительная металличность по рецептам из старых текстур: блеск художника выделяет голый металл и хром, бурый цвет — ржавчину. Работает при включённых трёх пунктах выше. Выключено — металл только по классу поверхности. Без перезапуска.\nПо умолчанию: вкл.. Команда консоли: rt_mat_metal</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_hud">
+		<text>Металл по текстуре на оружии в руках</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_hud_desc">
+		<text>То же для рук и оружия в руках. Нужны RT-тени рук (rt_hud_shadows). Без перезапуска.\nПо умолчанию: вкл.. Команда консоли: rt_mat_metal_hud</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_rough_bias">
+		<text>Шероховатость: баланс</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_rough_bias_desc">
+		<text>Сдвигает шероховатость всех поверхностей мира: меньше — глаже и зеркальнее, больше — матовее. 0 — как в конфиге. Без перезапуска.\nПо умолчанию: 0. Команда консоли: rt_mat_rough_bias</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_rough_contrast">
+		<text>Шероховатость: контраст</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_rough_contrast_desc">
+		<text>Растягивает или сжимает разницу шероховатости вокруг среднего значения материала. 1 — как в конфиге. Без перезапуска.\nПо умолчанию: 1. Команда консоли: rt_mat_rough_contrast</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_bias">
+		<text>Металл: баланс</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_bias_desc">
+		<text>Сдвигает металличность по текстуре: больше — больше металла, меньше — больше краски и ржавчины. 0 — как в конфиге. Без перезапуска.\nПо умолчанию: 0. Команда консоли: rt_mat_metal_bias</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_contrast">
+		<text>Металл: контраст</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_contrast_desc">
+		<text>Делает границу «металл / не металл» резче (больше 1) или мягче (меньше 1). Без перезапуска.\nПо умолчанию: 1. Команда консоли: rt_mat_metal_contrast</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_hud_metal_bias">
+		<text>Металл оружия в руках: баланс</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_hud_metal_bias_desc">
+		<text>То же для оружия и рук. Шероховатость оружия — ползунки в разделе «Отражения». Без перезапуска.\nПо умолчанию: 0. Команда консоли: rt_mat_hud_metal_bias</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_hud_metal_contrast">
+		<text>Металл оружия в руках: контраст</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_hud_metal_contrast_desc">
+		<text>Резкость границы металла на оружии в руках. Без перезапуска.\nПо умолчанию: 1. Команда консоли: rt_mat_hud_metal_contrast</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_mark">
+		<text>Режим настройки материала</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_mark_desc">
+		<text>Нажмите клавишу и наведите прицел: поверхность обводится контуром. Нажмите ещё раз — откроется окно: уровни шероховатости по блеску текстуры (с гистограммой), параметры металла и яркость металла, рецепт, показ маски, вкладка «Оружие в руках». В открытом окне клик по объекту или детали оружия выбирает её. Внизу — категория проблемы и комментарий, они попадают в отчёт. «Сохранить» запоминает настройку, «Сообщить о проблеме» только записывает отчёт со скриншотом, «На всю папку» копирует настройку на текстуры той же папки. Записи и скриншот: appdata/logs/rt_material_reports.txt, appdata/logs/rt_materials_user.ltx, screenshots. Пришлите эти файлы автору мода.
+По умолчанию: F8. Команда консоли: rt_mat_mark</text>
 	</string>
 	<string id="ui_mcm_menu_rtx_refl">
 		<text>Отражения</text>

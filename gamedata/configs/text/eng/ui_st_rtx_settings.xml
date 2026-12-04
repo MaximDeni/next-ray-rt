@@ -3,6 +3,192 @@
 	<string id="ui_mcm_menu_rtx">
 		<text>Ray tracing (RT)</text>
 	</string>
+	<string id="ui_rtx_me_tab_world">
+		<text>Under the crosshair</text>
+	</string>
+	<string id="ui_rtx_me_tab_hud">
+		<text>Weapon in hands</text>
+	</string>
+	<string id="ui_rtx_me_part">
+		<text>Part</text>
+	</string>
+	<string id="ui_rtx_me_recipe">
+		<text>Recipe</text>
+	</string>
+	<string id="ui_rtx_me_recipe_config">
+		<text>as configured</text>
+	</string>
+	<string id="ui_rtx_me_class">
+		<text>Class</text>
+	</string>
+	<string id="ui_rtx_me_rough_bias">
+		<text>Roughness: balance</text>
+	</string>
+	<string id="ui_rtx_me_rough_contrast">
+		<text>Roughness: contrast</text>
+	</string>
+	<string id="ui_rtx_me_metal_bias">
+		<text>Metal: balance</text>
+	</string>
+	<string id="ui_rtx_me_metal_contrast">
+		<text>Metal: contrast</text>
+	</string>
+	<string id="ui_rtx_me_show_metal">
+		<text>Metal mask</text>
+	</string>
+	<string id="ui_rtx_me_show_rough">
+		<text>Roughness</text>
+	</string>
+	<string id="ui_rtx_me_save">
+		<text>Save</text>
+	</string>
+	<string id="ui_rtx_me_report">
+		<text>Report a problem</text>
+	</string>
+	<string id="ui_rtx_me_reset">
+		<text>Reset</text>
+	</string>
+	<string id="ui_rtx_me_cancel">
+		<text>Cancel</text>
+	</string>
+	<string id="ui_rtx_me_hint">
+		<text>The adjustment belongs to the texture: it changes everywhere the texture is used.</text>
+	</string>
+	<string id="ui_rtx_me_nothing">
+		<text>Nothing selected</text>
+	</string>
+	<string id="ui_rtx_me_info_hud">
+		<text>Weapon in hands: the weapon sliders in Reflections apply on top</text>
+	</string>
+	<string id="ui_rtx_me_pick_part">
+		<text>Pick a part in the list; it gets an outline</text>
+	</string>
+	<string id="ui_rtx_me_no_hud">
+		<text>No model in hands (needs the RT hand shadows)</text>
+	</string>
+	<string id="ui_rtx_me_picking">
+		<text>aim and press the key again (Esc: leave)</text>
+	</string>
+	<string id="ui_rtx_me_saved">
+		<text>saved</text>
+	</string>
+	<string id="ui_rtx_me_reported">
+		<text>reported (the material is unchanged)</text>
+	</string>
+	<string id="ui_rtx_me_rough_header">
+		<text>Roughness: levels on the texture gloss</text>
+	</string>
+	<string id="ui_rtx_me_metal_header">
+		<text>Metal</text>
+	</string>
+	<string id="ui_rtx_me_g_lo">
+		<text>Gloss: black point</text>
+	</string>
+	<string id="ui_rtx_me_g_hi">
+		<text>Gloss: white point</text>
+	</string>
+	<string id="ui_rtx_me_gamma">
+		<text>Gloss: gamma</text>
+	</string>
+	<string id="ui_rtx_me_r_lo">
+		<text>Smoothest</text>
+	</string>
+	<string id="ui_rtx_me_r_hi">
+		<text>Roughest</text>
+	</string>
+	<string id="ui_rtx_me_strength">
+		<text>Texture strength</text>
+	</string>
+	<string id="ui_rtx_me_prior">
+		<text>Base metal</text>
+	</string>
+	<string id="ui_rtx_me_gw">
+		<text>Gloss weight</text>
+	</string>
+	<string id="ui_rtx_me_thr">
+		<text>Gloss threshold</text>
+	</string>
+	<string id="ui_rtx_me_soft">
+		<text>Threshold softness</text>
+	</string>
+	<string id="ui_rtx_me_rust">
+		<text>Rust suppression</text>
+	</string>
+	<string id="ui_rtx_me_dark">
+		<text>Dark is not metal</text>
+	</string>
+	<string id="ui_rtx_me_metal_off">
+		<text>Metal off</text>
+	</string>
+	<string id="ui_rtx_me_copy">
+		<text>To the folder</text>
+	</string>
+	<string id="ui_rtx_me_copied">
+		<text>adjustment copied to</text>
+	</string>
+	<string id="ui_rtx_me_copy_nothing">
+		<text>change the adjustment first</text>
+	</string>
+	<string id="ui_rtx_me_hist_none">
+		<text>Histogram: the texture is not visible or has no gloss</text>
+	</string>
+	<string id="ui_rtx_me_hist_range">
+		<text>Gloss of the visible pixels (10-90 %):</text>
+	</string>
+	<string id="ui_rtx_me_no_recipe">
+		<text>none (metal by class; the metal sliders start trim)</text>
+	</string>
+	<string id="ui_rtx_me_pv_title">
+		<text>Texture 2D</text>
+	</string>
+	<string id="ui_rtx_me_pv_albedo">
+		<text>Color</text>
+	</string>
+	<string id="ui_rtx_me_pv_gloss">
+		<text>Gloss</text>
+	</string>
+	<string id="ui_rtx_me_pv_metal">
+		<text>Metal</text>
+	</string>
+	<string id="ui_rtx_me_pv_rough">
+		<text>Rough</text>
+	</string>
+	<string id="ui_rtx_me_bright">
+		<text>Metal brightness</text>
+	</string>
+	<string id="ui_rtx_me_click_hint">
+		<text>Click an object or a weapon part to select it</text>
+	</string>
+	<string id="ui_rtx_me_click_none">
+		<text>no textured surface under the cursor</text>
+	</string>
+	<string id="ui_rtx_me_note_cap">
+		<text>Problem</text>
+	</string>
+	<string id="ui_rtx_me_cat_material">
+		<text>Material</text>
+	</string>
+	<string id="ui_rtx_me_cat_shadows">
+		<text>Shadows</text>
+	</string>
+	<string id="ui_rtx_me_cat_reflections">
+		<text>Reflections</text>
+	</string>
+	<string id="ui_rtx_me_cat_gi">
+		<text>Indirect light (GI)</text>
+	</string>
+	<string id="ui_rtx_me_cat_light">
+		<text>Lighting</text>
+	</string>
+	<string id="ui_rtx_me_cat_fog">
+		<text>Fog</text>
+	</string>
+	<string id="ui_rtx_me_cat_other">
+		<text>Other</text>
+	</string>
+	<string id="ui_rtx_mat_mark_msg">
+		<text>Material</text>
+	</string>
 	<string id="ui_mcm_rtx_about">
 		<text>Ray tracing settings. Applied at once and kept in user.ltx. Hover over a name to read what it does.</text>
 	</string>
@@ -227,6 +413,82 @@
 	</string>
 	<string id="ui_mcm_rtx_rt_ao_gi_desc">
 		<text>Share of AO where per-pixel GI works; GI already shades corners. 1: corners are darkened twice.\nDefault: 0.25. Console command: rt_ao_gi</text>
+	</string>
+	<string id="ui_mcm_menu_rtx_materials">
+		<text>Materials</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_classes">
+		<text>Surface materials</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_classes_desc">
+		<text>Surface classes control roughness and metal for reflections, GI and GAMMA lighting. Also enable texture detail and lighting materials. Turning any of the three off restores the previous material model (032). Applies immediately.\nDefault: off. Console command: rt_mat_classes</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_detail">
+		<text>Roughness detail from texture</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_detail_desc">
+		<text>Albedo supplies small variations around the class roughness. 1: normal strength. 0: disable the entire new model and restore the 032 appearance. Requires both neighbouring switches. Applies immediately.\nDefault: 1. Console command: rt_mat_detail</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_raster">
+		<text>Materials in sun and lamp highlights</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_raster_desc">
+		<text>Shared roughness for RT reflections, cubemaps and GAMMA sun/lamp highlights. Off until accepted. All three controls are required; turning any off restores the 032 appearance. Applies immediately.\nDefault: off. Console command: rt_mat_raster</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal">
+		<text>Metal from texture</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_desc">
+		<text>Approximate metalness by recipe from the old textures: the artist gloss marks bare metal and chrome, brown colour marks rust. Works while the three controls above are on. Off: metal by surface class only. Applies immediately.\nDefault: on. Console command: rt_mat_metal</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_hud">
+		<text>Metal from texture on the weapon in hands</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_hud_desc">
+		<text>The same on the hands and the weapon in hands. Needs the RT hand shadows (rt_hud_shadows). Applies immediately.\nDefault: on. Console command: rt_mat_metal_hud</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_rough_bias">
+		<text>Roughness: balance</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_rough_bias_desc">
+		<text>Shifts the roughness of all world surfaces: lower is smoother and more mirror-like, higher is more matte. 0: as configured. Applies immediately.\nDefault: 0. Console command: rt_mat_rough_bias</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_rough_contrast">
+		<text>Roughness: contrast</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_rough_contrast_desc">
+		<text>Stretches or flattens roughness differences around each material's mean. 1: as configured. Applies immediately.\nDefault: 1. Console command: rt_mat_rough_contrast</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_bias">
+		<text>Metal: balance</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_bias_desc">
+		<text>Shifts the metalness from textures: higher means more metal, lower more paint and rust. 0: as configured. Applies immediately.\nDefault: 0. Console command: rt_mat_metal_bias</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_contrast">
+		<text>Metal: contrast</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_metal_contrast_desc">
+		<text>Makes the metal / non-metal boundary sharper (above 1) or softer (below 1). Applies immediately.\nDefault: 1. Console command: rt_mat_metal_contrast</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_hud_metal_bias">
+		<text>Weapon metal: balance</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_hud_metal_bias_desc">
+		<text>The same for the weapon and hands. Weapon roughness: the sliders in Reflections. Applies immediately.\nDefault: 0. Console command: rt_mat_hud_metal_bias</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_hud_metal_contrast">
+		<text>Weapon metal: contrast</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_hud_metal_contrast_desc">
+		<text>Sharpness of the metal boundary on the weapon in hands. Applies immediately.\nDefault: 1. Console command: rt_mat_hud_metal_contrast</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_mark">
+		<text>Material editor</text>
+	</string>
+	<string id="ui_mcm_rtx_rt_mat_mark_desc">
+		<text>Press the key and aim: the surface gets an outline. Press again to open the panel: roughness levels on the texture gloss (with a histogram), the metal parameters and metal brightness, the recipe, a mask view and the Weapon in hands tab. With the panel open, a click on an object or a weapon part selects it. At the bottom: the category of the problem and a comment, written into the report. Save keeps the adjustment, Report a problem only writes a report with a screenshot, To the folder copies the adjustment to the textures of that folder. Records and a screenshot: appdata/logs/rt_material_reports.txt, appdata/logs/rt_materials_user.ltx, screenshots. Send these files to the mod author.
+Default: F8. Console command: rt_mat_mark</text>
 	</string>
 	<string id="ui_mcm_menu_rtx_refl">
 		<text>Reflections</text>

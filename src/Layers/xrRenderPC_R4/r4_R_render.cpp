@@ -344,10 +344,14 @@ void CRender::Render()
 	// RTX: build the medium even at night, before either sun or local-light accumulation.
 	// each RT pass has a GPU scope of its own (stat_gpu_passes)
 	{ PIX_EVENT(rtx_scene_update); rtx::scene_update(Target); }
+	{ PIX_EVENT(rtx_lights_prepare); rtx::prepare_lights(); }
 	{ PIX_EVENT(rtx_primary_hits); rtx::primary_hits(Target); }
+	{ PIX_EVENT(rtx_materials); rtx::materials(Target); }
 	if (bSUN) { PIX_EVENT(rtx_sun_shadows); rtx::sun_shadows(Target); }
 	{ PIX_EVENT(rtx_sun_volume); rtx::sun_volume(Target); }
 	{ PIX_EVENT(rtx_fog_volume); rtx::fog_volume(Target); }
+	{ PIX_EVENT(rtx_part_lights); rtx::part_lights(Target); }
+	{ PIX_EVENT(rtx_restir_di); rtx::restir_di(Target); }
 #endif
 	// Directional light - fucking sun
 	if (bSUN) //bSUN && Device.dwFrame & 1 --Delayed sun update. Worth to check it in future
@@ -403,6 +407,9 @@ void CRender::Render()
 		PIX_EVENT(DEFER_LIGHT_OCCQ);
 		render_lights(LP_pending);
 	}
+#ifdef USE_DX12
+	{ PIX_EVENT(rtx_restir_apply); rtx::restir_apply(Target); }
+#endif
 
 	{
 		PIX_EVENT(SSFX_VOLUMETRIC_BLUR);

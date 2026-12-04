@@ -1,0 +1,567 @@
+-- RTX: the F8 material editor. F8 starts picking: the surface under the crosshair gets an outline that follows it;
+-- F8 (or Enter) again opens the panel for that surface's base texture. Everything changes at once (engine: rt_mat_edit set).
+--   Roughness ("levels" on the artist gloss, as Substance Levels): gloss black/white point and gamma, roughness min/max,
+--   texture strength; the histogram shows the gloss of the texture's visible pixels with the two points marked.
+--   Metal (the recipe's parameters, as a Histogram Scan on the gloss): base metal, gloss weight, gloss threshold and its
+--   softness, rust suppression, dark not metal; a recipe to start from; "Metal off".
+--   Save keeps the adjustment (appdata\logs\rt_materials_user.ltx) and reports it; Report a problem only reports (with the
+--   screenshot taken when the surface was chosen); Reset returns to the config; Cancel restores the saved state;
+--   To the folder copies the adjustment to every loaded texture of the same folder.
+-- The tab "Weapon in hands" lists the textures of the HUD models; the chosen part is outlined until a slider moves.
+-- RTX: a second panel shows the whole texture in 2D through the same material functions (albedo, gloss, metal,
+-- roughness), so a slider's effect is seen on the atlas; drag it by its title, resize it by the corner, collapse it.
+-- RTX: with the panel open, a click on the scene selects the surface under the mouse (an object or a weapon part,
+-- engine: rt_mat_edit click x y, then clickpoll). Metal brightness lifts the metal's F0 (near-black albedo made metal as
+-- dark as paint). The problem note (a category and a comment) goes into the report lines of Save and Report.
+
+local function edit_key()
+	local k = ui_mcm and ui_mcm.get and ui_mcm.get("rtx/rtx_materials/rt_mat_mark_key")
+	return k or DIK_keys.DIK_F8
+end
+
+local function tr(id) return game.translate_string(id) end
+
+local function engine(args)
+	exec_console_cmd("rt_mat_edit " .. args)
+	return get_console():get_string("rt_mat_edit") or ""
+end
+
+local function split(s, sep)
+	local t = {}
+	for part in string.gmatch(s .. sep, "(.-)" .. sep) do t[#t + 1] = part end
+	return t
+end
+
+local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+
+local function msg(text) actor_menu.set_msg(1, tr("ui_rtx_mat_mark_msg") .. ": " .. text, 5) end
+
+local picking = false
+local panel = nil
+local panel_pos = nil -- where the player dragged the panel (kept for the session)
+
+local W, H = 410, 736
+-- the 2D view, kept for the session
+local pv = { x = 16, y = 26, size = 300, collapsed = false, mode = 0 }
+local PV_MODES = { "ui_rtx_me_pv_albedo", "ui_rtx_me_pv_gloss", "ui_rtx_me_pv_metal", "ui_rtx_me_pv_rough" }
+
+-- UI units are 1024x768 stretched to the screen: a square image needs this width per unit of height
+local function square_k()
+	local w, h = device().width, device().height
+	return (1024 / 768) / (w / h)
+end
+
+-- the engine's value list: off, recipe, levels, g_lo, g_hi, gamma, r_lo, r_hi, strength, metal, prior, gw, thr, soft, rust, dark,
+-- bright
+local ROUGH = {
+	{ id = "g_lo", idx = 4, cap = "ui_rtx_me_g_lo", min = 0, max = 1 },
+	{ id = "g_hi", idx = 5, cap = "ui_rtx_me_g_hi", min = 0, max = 1 },
+	{ id = "gamma", idx = 6, cap = "ui_rtx_me_gamma", min = 0.2, max = 3 },
+	{ id = "r_lo", idx = 7, cap = "ui_rtx_me_r_lo", min = 0.02, max = 1 },
+	{ id = "r_hi", idx = 8, cap = "ui_rtx_me_r_hi", min = 0.02, max = 1 },
+	{ id = "strength", idx = 9, cap = "ui_rtx_me_strength", min = 0, max = 1 },
+}
+local METAL = {
+	{ id = "prior", idx = 11, cap = "ui_rtx_me_prior", min = 0, max = 1 },
+	{ id = "gw", idx = 12, cap = "ui_rtx_me_gw", min = 0, max = 1 },
+	{ id = "thr", idx = 13, cap = "ui_rtx_me_thr", min = 0, max = 1 },
+	{ id = "soft", idx = 14, cap = "ui_rtx_me_soft", min = 0.01, max = 1 },
+	{ id = "rust", idx = 15, cap = "ui_rtx_me_rust", min = 0, max = 1 },
+	{ id = "dark", idx = 16, cap = "ui_rtx_me_dark", min = 0, max = 0.5 },
+	{ id = "bright", idx = 17, cap = "ui_rtx_me_bright", min = 0, max = 1 },
+}
+-- the problem categories of the note (the id goes to the report)
+local CATS = { "material", "shadows", "reflections", "gi", "light", "fog", "other" }
+local note = { cat = 1, text = "" } -- kept for the session
+
+class "UIRtxMatEdit" (CUIScriptWnd)
+
+function UIRtxMatEdit:__init(values, hud_tab) super()
+	self.recipes = split(engine("recipes"), ",")
+	self.saved_debug = get_console():get_integer("rt_debug_view")
+	self.hist_time = 0
+	self:InitControls()
+	if hud_tab then self:ShowHudTab() elseif values then self:Load(values) end
+end
+
+function UIRtxMatEdit:Pos(wnd, x, y) wnd:SetWndPos(vector2():set(x, y)) end
+
+function UIRtxMatEdit:Slider(xml, s, y, list)
+	local cap = xml:InitStatic("cap", self.panel)
+	self:Pos(cap, 16, y)
+	cap:TextControl():SetText(tr(s.cap))
+	local tb = xml:InitTrackBar("track", self.panel)
+	self:Pos(tb, 186, y + 5)
+	tb:SetStep(0.01)
+	tb:SetOptFBounds(s.min, s.max)
+	tb:SetFValue(s.min)
+	local val = xml:InitTextWnd("track_value", self.panel)
+	self:Pos(val, 350, y)
+	self.tracks[s.id] = { ctrl = tb, txt = val, last = s.min, group = list }
+end
+
+function UIRtxMatEdit:Button(xml, id, text, x, y, w)
+	local b = xml:Init3tButton(w < 150 and "btn3" or "btn", self.panel)
+	self:Pos(b, x, y)
+	b:TextControl():SetText(tr(text))
+	self:Register(b, id)
+	return b
+end
+
+function UIRtxMatEdit:Check(xml, id, text, x, y)
+	local c = xml:InitCheck("check", self.panel)
+	self:Pos(c, x, y)
+	local cap = xml:InitStatic("check_cap", self.panel)
+	self:Pos(cap, x + 32, y + 2)
+	cap:TextControl():SetText(tr(text))
+	self:Register(c, id)
+	return c
+end
+
+function UIRtxMatEdit:InitControls()
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	self:SetAutoDelete(true)
+	local xml = CScriptXmlInit()
+	xml:ParseFile("ui_rtx_mat_edit.xml")
+	self.panel = xml:InitStatic("panel", self)
+	xml:InitFrame("panel:frame", self.panel)
+	xml:InitStatic("panel:drag", self.panel)
+	if panel_pos then self:Pos(self.panel, panel_pos.x, panel_pos.y) end
+	self.dragging = nil
+	self.title = xml:InitTextWnd("title", self.panel)
+	self.info = xml:InitTextWnd("info", self.panel)
+
+	self.btn_world = xml:Init3tButton("btn_tab_world", self.panel)
+	self.btn_hud = xml:Init3tButton("btn_tab_hud", self.panel)
+	self:Register(self.btn_world, "btn_world")
+	self:Register(self.btn_hud, "btn_hud")
+	self:AddCallback("btn_world", ui_events.BUTTON_CLICKED, self.OnWorldTab, self)
+	self:AddCallback("btn_hud", ui_events.BUTTON_CLICKED, self.ShowHudTab, self)
+
+	self.cap_part = xml:InitStatic("cap_part", self.panel)
+	self.part = xml:InitComboBox("part", self.panel)
+	self:Register(self.part, "part")
+	self:AddCallback("part", ui_events.LIST_ITEM_SELECT, self.OnPart, self)
+	self.cap_part:Show(false); self.part:Show(false)
+
+	self.tracks = {}
+	-- roughness: header, histogram, six rows
+	local h = xml:InitTextWnd("header", self.panel); self:Pos(h, 16, 126); h:SetText(tr("ui_rtx_me_rough_header"))
+	xml:InitStatic("hist_back", self.panel)
+	self.bars = {}
+	for i = 0, 15 do
+		local b = xml:InitStatic("hist_bar", self.panel)
+		self:Pos(b, 18 + i * 23.5, 184)
+		b:SetWndSize(vector2():set(21, 2))
+		self.bars[i] = b
+	end
+	self.mark_lo = xml:InitStatic("hist_mark", self.panel)
+	self.mark_hi = xml:InitStatic("hist_mark", self.panel)
+	self.hist_text = xml:InitTextWnd("hist_text", self.panel)
+	local y = 208
+	for _, s in ipairs(ROUGH) do self:Slider(xml, s, y, "rough"); y = y + 24 end
+	-- metal: header, recipe, seven rows
+	h = xml:InitTextWnd("header", self.panel); self:Pos(h, 16, 354); h:SetText(tr("ui_rtx_me_metal_header"))
+	xml:InitStatic("cap_recipe", self.panel)
+	self.recipe = xml:InitComboBox("recipe", self.panel)
+	self.recipe:AddItem(tr("ui_rtx_me_recipe_config"), 0)
+	for i, r in ipairs(self.recipes) do self.recipe:AddItem(r, i) end
+	self:Register(self.recipe, "recipe")
+	self:AddCallback("recipe", ui_events.LIST_ITEM_SELECT, self.OnRecipe, self)
+	y = 410
+	for _, s in ipairs(METAL) do self:Slider(xml, s, y, "metal"); y = y + 24 end
+
+	self.check_off = self:Check(xml, "check_off", "ui_rtx_me_metal_off", 16, 582)
+	self.check_metal = self:Check(xml, "check_metal", "ui_rtx_me_show_metal", 146, 582)
+	self.check_rough = self:Check(xml, "check_rough", "ui_rtx_me_show_rough", 276, 582)
+
+	-- the problem note
+	self.note_cat = xml:InitComboBox("note_cat", self.panel)
+	for i, c in ipairs(CATS) do self.note_cat:AddItem(tr("ui_rtx_me_cat_" .. c), i) end
+	self.note_cat:SetText(tr("ui_rtx_me_cat_" .. CATS[note.cat]))
+	self:Register(self.note_cat, "note_cat")
+	self:AddCallback("note_cat", ui_events.LIST_ITEM_SELECT, self.OnNoteCat, self)
+	self.note_text = xml:InitEditBox("note_text", self.panel)
+	self.note_text:SetText(note.text)
+	self:AddCallback("check_off", ui_events.BUTTON_CLICKED, self.OnOff, self)
+	self:AddCallback("check_metal", ui_events.BUTTON_CLICKED, self.OnShowMetal, self)
+	self:AddCallback("check_rough", ui_events.BUTTON_CLICKED, self.OnShowRough, self)
+
+	self:Button(xml, "btn_save", "ui_rtx_me_save", 16, 656, 186)
+	self:Button(xml, "btn_report", "ui_rtx_me_report", 208, 656, 186)
+	self:Button(xml, "btn_reset", "ui_rtx_me_reset", 16, 694, 122)
+	self:Button(xml, "btn_copy", "ui_rtx_me_copy", 144, 694, 122)
+	self:Button(xml, "btn_cancel", "ui_rtx_me_cancel", 272, 694, 122)
+	self:AddCallback("btn_save", ui_events.BUTTON_CLICKED, self.OnSave, self)
+	self:AddCallback("btn_report", ui_events.BUTTON_CLICKED, self.OnReport, self)
+	self:AddCallback("btn_reset", ui_events.BUTTON_CLICKED, self.OnReset, self)
+	self:AddCallback("btn_copy", ui_events.BUTTON_CLICKED, self.OnCopy, self)
+	self:AddCallback("btn_cancel", ui_events.BUTTON_CLICKED, self.OnCancel, self)
+	self:InitPreview(xml)
+	self.selected = false
+	self:Enable(false)
+end
+
+function UIRtxMatEdit:InitPreview(xml)
+	self.pv = xml:InitStatic("pv", self)
+	self.pv_frame = xml:InitFrame("pv:frame", self.pv)
+	self.pv_title = xml:InitTextWnd("pv_title", self.pv)
+	self.pv_toggle = xml:Init3tButton("pv_toggle", self.pv)
+	self:Register(self.pv_toggle, "pv_toggle")
+	self:AddCallback("pv_toggle", ui_events.BUTTON_CLICKED, self.OnPvToggle, self)
+	self.pv_modes = {}
+	for i, id in ipairs(PV_MODES) do
+		local b = xml:Init3tButton("pv_btn", self.pv)
+		b:TextControl():SetText(tr(id))
+		self:Register(b, "pv_mode" .. i)
+		self:AddCallback("pv_mode" .. i, ui_events.BUTTON_CLICKED, function() self:SetPvMode(i - 1) end, self)
+		self.pv_modes[i] = b
+	end
+	self.pv_image = xml:InitStatic("pv_image", self.pv)
+	self.pv_handle = xml:InitStatic("pv_handle", self.pv)
+	self:LayoutPreview()
+	self:SetPvMode(pv.mode)
+end
+
+-- the panel around a square image of pv.size UI units of height
+function UIRtxMatEdit:LayoutPreview()
+	local k = square_k()
+	local iw, ih = math.floor(pv.size * k + 0.5), pv.size
+	local pw = math.max(iw + 16, 4 * 58 + 16)
+	local ph = pv.collapsed and 30 or (ih + 64)
+	self.pv:SetWndPos(vector2():set(pv.x, pv.y))
+	self.pv:SetWndSize(vector2():set(pw, ph))
+	self.pv_frame:SetWndSize(vector2():set(pw, ph))
+	self.pv_title:SetText(tr("ui_rtx_me_pv_title") .. (pv.collapsed and "" or (": " .. tr(PV_MODES[pv.mode + 1]))))
+	self.pv_toggle:SetWndPos(vector2():set(pw - 30, 4))
+	self.pv_toggle:TextControl():SetText(pv.collapsed and "+" or "-")
+	for i, b in ipairs(self.pv_modes) do
+		b:SetWndPos(vector2():set(8 + (i - 1) * 58, 30))
+		b:Show(not pv.collapsed)
+	end
+	self.pv_image:SetWndPos(vector2():set(8, 56))
+	self.pv_image:SetWndSize(vector2():set(iw, ih))
+	self.pv_image:Show(not pv.collapsed)
+	self.pv_handle:SetWndPos(vector2():set(pw - 14, ph - 14))
+	self.pv_handle:Show(not pv.collapsed)
+	self.pv_w, self.pv_h = pw, ph
+end
+
+function UIRtxMatEdit:SetPvMode(m)
+	pv.mode = m
+	engine("preview " .. (pv.collapsed and -1 or m))
+	self:LayoutPreview()
+end
+
+function UIRtxMatEdit:OnPvToggle()
+	pv.collapsed = not pv.collapsed
+	self:SetPvMode(pv.mode)
+end
+
+-- "ok;name;world|hud;class;active recipe;off, recipe, levels, g_lo, ..., dark"
+function UIRtxMatEdit:Load(values)
+	local v = split(values, ";")
+	if v[1] ~= "ok" then
+		self.title:SetText(tr("ui_rtx_me_nothing"))
+		self.info:SetText(v[2] or "")
+		self.selected = false
+		self:Enable(false)
+		return
+	end
+	self.selected = true
+	self.title:SetText(v[2])
+	self.kind = v[3]
+	self:ShowInfo(v[4], v[5])
+	local f = split(v[6] or "", ",")
+	for i = 1, #f do f[i] = trim(f[i]) end
+	self.off = tonumber(f[1]) == 1
+	self.recipe_set = f[2] or "-"
+	self.levels = tonumber(f[3]) == 1
+	self.metal = tonumber(f[10]) == 1
+	for _, list in ipairs({ ROUGH, METAL }) do
+		for _, s in ipairs(list) do
+			local t = self.tracks[s.id]
+			local x = tonumber(f[s.idx]) or s.min
+			t.ctrl:SetFValue(x); t.last = x
+			t.txt:SetText(string.format("%.2f", x))
+		end
+	end
+	self.check_off:SetCheck(self.off)
+	local rec_id = 0
+	for i, r in ipairs(self.recipes) do if r == self.recipe_set then rec_id = i end end
+	self.recipe:SetText(rec_id == 0 and tr("ui_rtx_me_recipe_config") or self.recipes[rec_id])
+	self.recipe_sel = rec_id
+	self:Marks()
+	self:Enable(true)
+end
+
+function UIRtxMatEdit:ShowInfo(cls, active)
+	local a = (active == "-" or active == nil) and tr("ui_rtx_me_no_recipe") or active
+	if self.kind == "hud" then
+		self.info:SetText(string.format("%s; %s: %s", tr("ui_rtx_me_info_hud"), tr("ui_rtx_me_recipe"), a))
+	else
+		self.info:SetText(string.format("%s: %s, %s: %s", tr("ui_rtx_me_class"), cls or "?", tr("ui_rtx_me_recipe"), a))
+	end
+end
+
+function UIRtxMatEdit:Enable(on)
+	for _, t in pairs(self.tracks) do t.ctrl:Enable(on) end
+	self.recipe:Enable(on)
+end
+
+-- the black/white point markers over the histogram
+function UIRtxMatEdit:Marks()
+	self:Pos(self.mark_lo, 18 + self.tracks.g_lo.last * 376, 150)
+	self:Pos(self.mark_hi, 18 + self.tracks.g_hi.last * 376 - 2, 150)
+end
+
+function UIRtxMatEdit:Histogram()
+	local h = split(engine("hist"), ";")
+	if h[1] ~= "hist" then return end
+	local n, total, peak = {}, 0, 1
+	for i = 0, 15 do n[i] = tonumber(h[i + 2]) or 0; total = total + n[i]; peak = math.max(peak, n[i]) end
+	for i = 0, 15 do
+		local hh = math.max(1, math.floor(34 * n[i] / peak + 0.5))
+		self.bars[i]:SetWndSize(vector2():set(21, hh))
+		self:Pos(self.bars[i], 18 + i * 23.5, 185 - hh)
+	end
+	if total == 0 then self.hist_text:SetText(tr("ui_rtx_me_hist_none")) return end
+	-- the 10% and 90% points of the visible gloss
+	local acc, p10, p90 = 0, nil, nil
+	for i = 0, 15 do
+		acc = acc + n[i]
+		if not p10 and acc >= total * 0.1 then p10 = i end
+		if not p90 and acc >= total * 0.9 then p90 = i end
+	end
+	self.hist_text:SetText(string.format("%s %.2f - %.2f", tr("ui_rtx_me_hist_range"), p10 / 16, (p90 + 1) / 16))
+end
+
+function UIRtxMatEdit:Update()
+	CUIScriptWnd.Update(self)
+	if self.dragging then
+		local c = GetCursorPosition()
+		if self.dragging.what == "pv" then
+			pv.x = clamp(c.x - self.dragging.x, 0, 1024 - self.pv_w)
+			pv.y = clamp(c.y - self.dragging.y, 0, 768 - self.pv_h)
+			self.pv:SetWndPos(vector2():set(pv.x, pv.y))
+		elseif self.dragging.what == "size" then
+			-- the corner follows the cursor; the image stays square
+			pv.size = clamp(math.max(c.y - pv.y - 64, (c.x - pv.x - 16) / square_k()), 120, 700)
+			self:LayoutPreview()
+		else
+			local x = clamp(c.x - self.dragging.x, 0, 1024 - W)
+			local y = clamp(c.y - self.dragging.y, 0, 768 - H)
+			self:Pos(self.panel, x, y)
+			panel_pos = { x = x, y = y }
+		end
+	end
+	if self.click_wait then
+		local r = engine("clickpoll")
+		if r ~= "pending" then
+			self.click_wait = false
+			if r:sub(1, 2) == "ok" then
+				self:Load(r)
+				if self.kind == "hud" then
+					self.cap_part:Show(true); self.part:Show(true)
+					self.part:SetText(self.title:GetText())
+				else
+					self.cap_part:Show(false); self.part:Show(false)
+				end
+			else
+				msg(tr("ui_rtx_me_click_none"))
+			end
+		end
+	end
+	if not self.selected then return end
+	if time_global() > self.hist_time then self.hist_time = time_global() + 300; self:Histogram() end
+	local changed = false
+	for id, t in pairs(self.tracks) do
+		local v = t.ctrl:GetFValue()
+		if math.abs(v - t.last) > 0.001 then
+			t.last = v; changed = true
+			t.txt:SetText(string.format("%.2f", v))
+			if t.group == "rough" then self.levels = true elseif id ~= "bright" then self.metal = true end
+		end
+	end
+	if changed then self:Marks(); self:Send() end
+end
+
+function UIRtxMatEdit:Values()
+	local t = self.tracks
+	return string.format("%d, %s, %d, %.3f, %.3f, %.3f, %.3f, %.3f, %.3f, %d, %.3f, %.3f, %.3f, %.3f, %.3f, %.3f, %.3f",
+		self.off and 1 or 0, self.recipe_set or "-", self.levels and 1 or 0,
+		t.g_lo.last, t.g_hi.last, t.gamma.last, t.r_lo.last, t.r_hi.last, t.strength.last,
+		self.metal and 1 or 0, t.prior.last, t.gw.last, t.thr.last, t.soft.last, t.rust.last, t.dark.last, t.bright.last)
+end
+
+function UIRtxMatEdit:Send()
+	if not self.selected then return end
+	local v = split(engine("set " .. self:Values()), ";")
+	if v[1] == "ok" then self:ShowInfo(v[4], v[5]) end
+end
+
+function UIRtxMatEdit:OnRecipe()
+	if not self.selected then return end
+	local id = self.recipe:CurrentID()
+	if not id or id < 0 then return end
+	self.recipe_sel = id
+	self.recipe_set = id > 0 and self.recipes[id] or "-"
+	-- a new recipe to start from: its own metal parameters come back from the engine
+	self.metal = false
+	local levels = self.levels
+	self:Load(engine("set " .. self:Values()))
+	self.levels = levels
+end
+
+function UIRtxMatEdit:OnOff() self.off = self.check_off:GetCheck(); self:Send() end
+
+function UIRtxMatEdit:OnWorldTab()
+	self:Close("cancel")
+	start_picking()
+end
+
+function UIRtxMatEdit:ShowHudTab()
+	local list = split(engine("hud"), ";")
+	self.cap_part:Show(true); self.part:Show(true)
+	if self.part.ClearList then self.part:ClearList() end
+	local n = tonumber(list[1]) or 0
+	for i = 0, n - 1 do
+		local name = engine("hudname " .. i)
+		if name ~= "" then self.part:AddItem(name, i) end
+	end
+	self.title:SetText(tr("ui_rtx_me_tab_hud"))
+	self.info:SetText(n > 0 and (tr("ui_rtx_me_pick_part") .. "; " .. tr("ui_rtx_me_click_hint")) or tr("ui_rtx_me_no_hud"))
+	self.selected = false
+	self:Enable(false)
+end
+
+function UIRtxMatEdit:OnPart()
+	local i = self.part:CurrentID()
+	if i and i >= 0 then self:Load(engine("hudsel " .. i)) end
+end
+
+function UIRtxMatEdit:OnShowMetal()
+	self.check_rough:SetCheck(false)
+	exec_console_cmd("rt_debug_view " .. (self.check_metal:GetCheck() and 17 or 0))
+end
+
+function UIRtxMatEdit:OnShowRough()
+	self.check_metal:SetCheck(false)
+	exec_console_cmd("rt_debug_view " .. (self.check_rough:GetCheck() and 15 or 0))
+end
+
+function UIRtxMatEdit:OnNoteCat()
+	local id = self.note_cat:CurrentID()
+	if id and id >= 1 and id <= #CATS then note.cat = id end
+end
+
+-- the note goes to the engine before a report line is written (an empty comment and the default category: none)
+function UIRtxMatEdit:SendNote()
+	note.text = self.note_text:GetText() or ""
+	local text = note.text:gsub("[\t\r\n;]", " ")
+	if text == "" and note.cat == 1 then engine("note ") return end
+	engine("note " .. CATS[note.cat] .. ";" .. text)
+end
+
+function UIRtxMatEdit:OnSave() self:SendNote(); self:Close("save") end
+function UIRtxMatEdit:OnCancel() self:Close("cancel") end
+function UIRtxMatEdit:OnReset()
+	if not self.selected then return end
+	self:Load(engine("reset"))
+end
+function UIRtxMatEdit:OnReport()
+	if not self.selected then return end
+	self:SendNote()
+	local r = split(engine("report"), ";")
+	if r[1] == "reported" then msg(tr("ui_rtx_me_reported") .. " " .. (r[2] or "")) end
+end
+function UIRtxMatEdit:OnCopy()
+	if not self.selected then return end
+	local r = split(engine("copy"), ";")
+	if r[1] == "copied" then msg(string.format("%s %s: %s", tr("ui_rtx_me_copied"), r[3] or "", r[2] or "0"))
+	else msg(tr("ui_rtx_me_copy_nothing")) end
+end
+
+function UIRtxMatEdit:Close(action)
+	local r = split(engine(action), ";")
+	exec_console_cmd("rt_debug_view " .. (self.saved_debug == 18 and 0 or self.saved_debug))
+	if action == "save" and r[1] == "saved" then msg(tr("ui_rtx_me_saved") .. " " .. (r[2] or "")) end
+	if self:IsShown() then self:HideDialog() end
+	panel = nil
+end
+
+function UIRtxMatEdit:OnKeyboard(dik, keyboard_action)
+	-- drag by the title bar (top 36 px of the panel)
+	if dik == DIK_keys.MOUSE_1 then
+		if keyboard_action == ui_events.WINDOW_KEY_PRESSED then
+			local c, p = GetCursorPosition(), self.panel:GetWndPos()
+			-- the 2D view: its corner resizes, its title moves it (the toggle button keeps its own click)
+			if not pv.collapsed and c.x >= pv.x + self.pv_w - 18 and c.x <= pv.x + self.pv_w and c.y >= pv.y + self.pv_h - 18 and c.y <= pv.y + self.pv_h then
+				self.dragging = { what = "size" }
+				return true
+			end
+			if c.x >= pv.x and c.x <= pv.x + self.pv_w - 32 and c.y >= pv.y and c.y <= pv.y + 28 then
+				self.dragging = { what = "pv", x = c.x - pv.x, y = c.y - pv.y }
+				return true
+			end
+			if c.x >= p.x and c.x <= p.x + W and c.y >= p.y and c.y <= p.y + 36 then
+				self.dragging = { what = "panel", x = c.x - p.x, y = c.y - p.y }
+				return true
+			end
+			-- outside the panel and the 2D view, a click selects the surface under the mouse
+			local in_panel = c.x >= p.x and c.x <= p.x + W and c.y >= p.y and c.y <= p.y + H
+			local in_pv = c.x >= pv.x and c.x <= pv.x + self.pv_w and c.y >= pv.y and c.y <= pv.y + self.pv_h
+			if not in_panel and not in_pv and not self.click_wait then
+				local r = split(engine(string.format("click %.4f %.4f", c.x / 1024, c.y / 768)), ";")
+				if r[1] == "pending" then self.click_wait = true else msg(r[2] or "") end
+				return true
+			end
+		elseif keyboard_action == ui_events.WINDOW_KEY_RELEASED and self.dragging then
+			self.dragging = nil
+			return true
+		end
+	end
+	local res = CUIScriptWnd.OnKeyboard(self, dik, keyboard_action)
+	if res == false and keyboard_action == ui_events.WINDOW_KEY_PRESSED then
+		if dik == DIK_keys.DIK_ESCAPE then self:Close("cancel") return true end
+	end
+	return res
+end
+
+local function open_panel(values, hud_tab)
+	panel = UIRtxMatEdit(values, hud_tab)
+	panel:ShowDialog(true)
+end
+
+function start_picking()
+	local r = split(engine("pick"), ";")
+	if r[1] == "error" then msg(r[2] or "") return end
+	picking = true
+	msg(tr("ui_rtx_me_picking"))
+end
+
+local function confirm()
+	picking = false
+	local values = engine("confirm")
+	-- nothing under the crosshair (sky, own hands): straight to the weapon tab
+	if values:sub(1, 2) ~= "ok" then
+		engine("cancel")
+		open_panel(nil, true)
+		return
+	end
+	open_panel(values, false)
+end
+
+local function on_key_press(key)
+	if not db.actor or panel then return end
+	if picking then
+		if key == edit_key() or key == DIK_keys.DIK_RETURN then confirm()
+		elseif key == DIK_keys.DIK_ESCAPE then picking = false; engine("cancel") end
+		return
+	end
+	if key == edit_key() then start_picking() end
+end
+
+function on_game_start()
+	RegisterScriptCallback("on_key_press", on_key_press)
+end

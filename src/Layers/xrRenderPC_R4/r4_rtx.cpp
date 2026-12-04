@@ -20,6 +20,9 @@ extern Fvector4 ps_ssfx_fog; // SSS height fog (height, density, sun colour)
 #include "../../xrEngine/IRenderable.h"
 #include "../../xrEngine/xr_object.h"
 #include <D3DCompiler.h>
+#ifdef USE_DX12
+#include "../../xrEngine/GameMtlLib.h"
+#endif
 
 int ps_rtx_enable = 1; // on by default; off on GPUs without DXR 1.1 (checked at init)
 int ps_rtx_rr = 1; // RTX: DLSS Ray Reconstruction in place of DLSS SR when DLSS is the upscaler (vid_restart)
@@ -27,6 +30,18 @@ int ps_rtx_primary_shared = 1; // RTX: sun shadows, RTAO and the GI gather read 
 int ps_rtx_wind_rebuild = 60; // RTX: frames between full rebuilds of a wind-deformed tree BLAS (refits in between)
 int ps_rtx_rr_full = 1; // RTX: under DLSS RR GI/AO/reflections are traced at the render resolution, always: RR needs an independent sample per pixel (DLSS-RR Integration Guide 3.5; half resolution stretched onto 2x2 pixels is correlated noise, pre-denoised it washed the frame out). 0 = debug only, not in the menu
 bool g_rtx_rr_live = false; // the DLSS RR feature exists: RT passes hand it raw signals (r4_dlss)
+int ps_rtx_mat_metal = 1; // RTX: approximate metalness from the authored gloss by recipe (needs the model)
+int ps_rtx_mat_metal_hud = 1; // RTX: the same on the hands and weapon (needs rt_hud_shadows)
+// RTX: global material sliders (balance -1..1, contrast 0..2 around the class mean / 0.5); defaults change nothing
+float ps_rtx_mat_rough_bias = 0.f;
+float ps_rtx_mat_rough_contrast = 1.f;
+float ps_rtx_mat_metal_bias = 0.f;
+float ps_rtx_mat_metal_contrast = 1.f;
+float ps_rtx_mat_hud_metal_bias = 0.f;
+float ps_rtx_mat_hud_metal_contrast = 1.f;
+int ps_rtx_mat_classes = 0; // RTX: opt-in until user acceptance
+float ps_rtx_mat_detail = 1.f;
+int ps_rtx_mat_raster = 0;
 int ps_rtx_debug_view = 0;
 int ps_rtx_trees = 1;
 int ps_rtx_dyn = 1;
@@ -45,6 +60,16 @@ int ps_rtx_sun = 1;
 int ps_rtx_sun_soft = 1;
 int ps_rtx_sun_denoiser = 1; // 0 = legacy temporal+spatial, 1 = NVIDIA NRD SIGMA
 int ps_rtx_lights = 1; // ray traced shadows of the spot and point lights that cast shadows
+int ps_rtx_lights_grid = 1; // unified GPU light list (up to 1024) + world grid + RIS + secondary GGX
+int ps_rtx_emissive = 1; // emissive surface flags and secondary hit emission
+int ps_rtx_emissive_lights = 1; // sample emissive geometry as area lights
+int ps_rtx_emissive_lights_max = 128; // max active emissive area lights per frame
+int ps_rtx_restir_di = 1; // ReSTIR DI replacing per-lamp raster accum
+int ps_rtx_restir_candidates = 16; // initial RIS candidates per pixel
+int ps_rtx_restir_spatial = 1; // spatial reuse iterations per frame
+int ps_rtx_restir_spatial_bias = 0; // spatial bias correction (0 = Basic/Balanced default, 1 = Ray traced/Ultra)
+int ps_rtx_lights_unshadowed = 1; // ray traced shadows for unshadowed point and spot lights (bShadow=false)
+int ps_rtx_lights_unshadowed_max = 16; // max unshadowed lights traced per render_lights call (by screen area x brightness)
 int ps_rtx_lights_soft = 1; // soft shadows (penumbra by the light's size, denoised) for the most important lights
 float ps_rtx_light_radius = 0.5f; // radius of a light's disc (m); spots x0.5, point lights x0.7 (capped at 0.35 m)
 float ps_rtx_light_player_eye = 0.7f; // RTX: shadows of the player's torch cast from this far toward the eye (0 = at the torch)
@@ -62,6 +87,7 @@ int ps_rtx_gi_rays = 64;
 float ps_rtx_gi_hysteresis = 0.96f;
 float ps_rtx_gi_intensity = 1.0f; // at 1 the RT ambient already matches the raster (1.01x), 2 overexposed lit areas
 int ps_rtx_gi_pixel = 1; // RTX: indirect diffuse traced per pixel with the SHaRC cache (0: DDGI probes)
+int ps_rtx_gi_hud = 1; // RTX: indirect RT light for HUD hands and weapon from DDGI/SHaRC caches
 int ps_rtx_gi_pixel_half = 1; // RTX: half resolution
 int ps_rtx_gi_pixel_rays = 1; // RTX: rays per pixel
 float ps_rtx_sharc_scale = 50.f; // RTX: SHaRC sceneScale (voxel ~ distance / scale)
@@ -89,6 +115,7 @@ float ps_rtx_gi_bounce = 4.f; // RTX: bounce share of the per-pixel GI gather; a
 int ps_rtx_gi_shade = 7; // RTX: 1 no flat weather fill where per-pixel GI is valid, 2 SHaRC short segments traced on, 4 NRD GI keeps contact detail (smaller prepass/blur)
 float ps_rtx_gi_ambient = 0.5f; // share of the engine flat ambient kept under rt_gi 1 (less flat fill in dark rooms)
 int ps_rtx_refl = 1; // glossy ray traced reflections (independent of SSS SSR)
+int ps_rtx_refl_rough_rt = 1; // rough specular and reflection fallbacks use DDGI/SHaRC + sky visibility instead of unoccluded cubemap
 int ps_rtx_refl_half = 0; // full resolution (0) by default for crisp reflections; half (1) optional
 float ps_rtx_refl_max_roughness = 0.75f; // roughness threshold above which cheap cubemap fallback is kept
 float ps_rtx_refl_smooth = 0.0f; // world roughness slider (-1 matte .. 0 GAMMA .. 1 mirror)
@@ -105,7 +132,7 @@ float ps_rtx_refl_water_distort = 1.0f; // how far the waves offset the reflecti
 float ps_rtx_refl_water_soft = 0.5f; // 0 sharp traced reflection .. 1 SSS look (blur by its perlin, its vibrance)
 int ps_rtx_ao = 1; // ray traced ambient occlusion (replaces phase_ssfx_ao)
 int ps_rtx_ao_half = 0; // full res for grass detail. half-res trace + bilateral upsample (1) or full-res (0)
-int ps_rtx_ao_rays = 1; // cosine-weighted hemisphere rays per pixel
+int ps_rtx_ao_rays = 1; // 2 rays. cosine-weighted hemisphere rays per pixel
 float ps_rtx_ao_radius = 1.25f; // AO ray length (m)
 float ps_rtx_ao_intensity = 2.0f; // stronger. AO contrast exponent
 int ps_rtx_fog_debug = 0; // RTX: 1 T, 2 S, 3 locals, 4 visibility, 5 history, 6 light-path T, 20 GPU tests
@@ -121,6 +148,29 @@ float ps_rtx_fog_sun = 0.3f; // strength of the sunlight scattered in the fog
 float ps_rtx_fog_tint = 0.5f; // share of the weather fog colour's hue in the fog's light
 float ps_rtx_fog_bright = 0.2f; // overall brightness of the fog's light
 int ps_rtx_fog_shafts = 1; // the volumetric sun shafts are integrated in the fog's march (0: Atmospherics marches the grid ) // how much darker the fog is where the sun is blocked (scaled by the sun's share of daylight)
+int ps_rtx_fog_no_screen = 1; // RTX: skip screen-space sunshafts and SSFX fog scattering while RT fog replaces them
+int ps_rtx_legacy_gate = 1; // RTX: skip legacy HDAO/SSAO and r2_gi while RTAO/RTGI are active
+int ps_rtx_gi_flora_rt = 1; // RTX: honest RT flora toggle (default 1 per user feedback: disables raster sky mix & baked vis + RT sky contrast)
+int ps_rtx_rain = 1; // RTX: 1/4-res ray-traced rain sky exposure replacing the raster rain shadow map
+int ps_rtx_particles = 1; // RTX: forward alpha-blend particle/rain classification & RT lighting hook
+int ps_rtx_particles_lit = 1; // RTX: sun/DDGI/sky lighting on alpha-blend receiver particles
+int ps_rtx_rain_lit = 1; // RTX: sun/DDGI/sky lighting on rain streaks
+float ps_rtx_particles_gain = 1.0f; // RTX: particle lighting brightness multiplier
+int ps_rtx_particles_lights = 1; // RTX: local lights & flashlight on forward particles and rain
+int ps_rtx_ls = 1; // RTX: lighting studio grading in combine_1 (defaults reproduce GAMMA's tonemap exactly)
+float ps_rtx_ls_ev = 0.f; // RTX: exposure compensation, EV
+int ps_rtx_ls_tm = 0; // RTX: 0 GAMMA (normalized Reinhard), 1 AgX, 2 Khronos PBR Neutral
+float ps_rtx_ls_white = 11.2f; // RTX: GAMMA tonemap white point (shoulder)
+float ps_rtx_ls_contrast = 1.f; // RTX: scene contrast around mid grey 0.18, before the tonemap
+float ps_rtx_ls_sat = 1.f; // RTX: saturation before the tonemap
+float ps_rtx_ls_temp = 0.f; // RTX: white balance, -1 cold .. 1 warm
+float ps_rtx_ls_tint = 0.f; // RTX: white balance, -1 green .. 1 magenta
+int ps_rtx_ls_view = 0; // RTX: 0 final, 1 direct light only, 2 indirect/ambient only
+float ps_rtx_ls_curve[8] = { 0.f, 1.f / 7, 2.f / 7, 3.f / 7, 4.f / 7, 5.f / 7, 6.f / 7, 1.f }; // RTX: display curve at x = i/7
+float ps_rtx_gi_sky_cie = 0.f; // RTX: overcast (CIE) sky gradient in the GI rays, energy on a horizontal plane kept
+int ps_rtx_gi_probe_sky = 0; // RTX: 1 the DDGI probe misses read the visible sky like the per-pixel GI (0: GAMMA ambient cubemap)
+float ps_rtx_fog_haze = 0.f; // RTX: extra clear-air extinction, 1/m (aerial perspective in light weather)
+int ps_rtx_particles_debug = 0; // RTX: paint lit receivers (magenta particles, cyan rain) to see the hook at a glance
 float ps_rtx_foliage_glow = 0.f; // strength of the sunlight seen through a leaf toward the camera
 int ps_rtx_foliage_trans = 1; // leaves and grass let part of the sun through in the ray traced shadows
 float ps_rtx_foliage_trans_tree = 0.3f; // RTX: canopy shadows on non-foliage
@@ -132,6 +182,8 @@ float ps_rtx_ao_gi = 0.25f; // share of RTAO where per-pixel GI is valid (GI alr
 extern int ps_ssfx_is_underground;
 extern Fvector4 ps_ssfx_terrain_offset;
 extern Fvector4 ps_ssfx_terrain_quality;
+extern Fvector4 ps_ssfx_lightsetup_1;
+extern Fvector4 ps_ssfx_florafixes_2;
 
 #ifdef USE_DX12
 #include <dxcapi.h>
@@ -140,7 +192,9 @@ extern Fvector4 ps_ssfx_terrain_quality;
 #include <memory>
 #include <string>
 #include <map>
+#include <set>
 #include <unordered_map>
+#include <unordered_set>
 #ifdef XR_NRD_SDK
 #pragma warning(push)
 #pragma warning(disable : 4100 4201)
@@ -159,6 +213,7 @@ namespace
 	// RTX: the frame's shared primary hits (rt_primary_hits.hlsl): heap index for the env constants, valid this frame only
 	u32 s_ph_srv = 0xFFFFFFFFu;
 	u32 s_ph_frame = 0;
+	u32 s_mat_screen_srv = 0xFFFFFFFFu, s_mat_screen_frame = 0, s_mat_debug_srv = 0xFFFFFFFFu;
 
 	template <class T> void safe_release(T*& p)
 	{
@@ -181,6 +236,7 @@ namespace
 		Fmatrix xform;
 	};
 	std::vector<HudItem> s_hud_items;
+	std::vector<std::pair<u32, u32>> s_hud_texs; // RTX: base-texture heap index + GeomInfo flags of this frame's HUD models
 	u32 s_hud_frame = u32(-1);
 	u32 s_hud_tlas_frame = u32(-1); // the frame whose TLAS holds HUD instances (kMaskHud)
 	const UINT kGeomDynBit = 0x800000u;
@@ -198,6 +254,9 @@ namespace
 	const UINT kGeomTerrain = 1u << 8; // pad/mat_id/alpha_ref bits carry the mask and 4 detail texture indices
 	const UINT kGeomHasBump = 1u << 9; // RTX: pad = heap index of s_bump (gloss in .r); non-terrain only
 	const UINT kGeomHasXmtl = 1u << 10; // RTX: mat_id = xmaterial (float) of the base texture, as the raster L_material.w
+	const UINT kGeomEmissive = 1u << 27; // RTX: ShaderElement::flags.bEmissive (l_special)
+	const UINT kGeomEmissivePda = 1u << 28; // RTX: modulated by pda_params.x (pda_display_factor)
+	const UINT kGeomEmissiveWhite = 1u << 29; // RTX: uniform white emission (accum_emissivelel)
 
 	// X-Ray's row vectors: world = p * M; DXR's 3x4 is world = T * p, so T is M transposed
 	void write_instance_xform(D3D12_RAYTRACING_INSTANCE_DESC& d, const Fmatrix& m)
@@ -309,7 +368,9 @@ namespace
 				DxcBuffer buf = { source->GetBufferPointer(), source->GetBufferSize(), DXC_CP_ACP };
 				const std::wstring inc = exe_dir() + L"rtx";
 				// RTX: the SHaRC headers use float16_t (native 16-bit types)
-				const bool fp16 = wcsncmp(file, L"rt_sharc", 8) == 0 || wcscmp(file, L"rt_gip.hlsl") == 0;
+				const bool fp16 = wcsncmp(file, L"rt_sharc", 8) == 0 || wcscmp(file, L"rt_gip.hlsl") == 0 ||
+				                  wcscmp(file, L"rt_hud_gi.hlsl") == 0 || wcscmp(file, L"rt_rain.hlsl") == 0 ||
+				                  wcscmp(file, L"rt_sky_up.hlsl") == 0;
 				LPCWSTR args[] = { file, L"-E", L"main", L"-T", profile, L"-HV", L"2021", L"-O3", L"-Zpr", L"-I", inc.c_str(), L"-enable-16bit-types" };
 				IDxcIncludeHandler* includes = nullptr;
 				utils->CreateDefaultIncludeHandler(&includes);
@@ -663,11 +724,50 @@ namespace
 		float gi_lights_scale;
 		u32 rr_flags; // RTX: bit 0: DLSS Ray Reconstruction, white-noise sampling (rt_rr_white)
 		u32 prim_hits_srv; // RTX: shared primary hits of this frame, 0xFFFFFFFF: each pass traces its own
-		u32 cb_align_pad[7];
+		u32 mat_classes_srv;
+		u32 mat_enabled;
+		float mat_detail;
+		u32 mat_screen_srv;
+		u32 mat_refl_debug;
+		u32 mat_debug_srv;
+		u32 mat_metal; // RTX: bit 0 metal recipes, bit 1 also on the HUD
+		// RTX: unified light grid + emission + ReSTIR (bytes 256..511)
+		float light_grid_origin[3];
+		float light_grid_cell;
+		u32 light_grid_dims[3];
+		u32 light_grid_active;
+		u32 light_grid_counts_srv;
+		u32 light_grid_offsets_srv;
+		u32 light_grid_indices_srv;
+		u32 lights_total_count;
+		u32 area_emitters_srv;
+		u32 area_cdf_srv;
+		u32 area_count;
+		u32 area_hash_srv;
+		float emissive_scale;
+		float emissive_pda;
+		u32 area_hash_base;
+		u32 area_pad;
+		float v2w0[4];
+		float v2w1[4];
+		float v2w2[4];
+		float restir_pbr[4];
+		float sky_cie; // RTX
+		u32 probe_sky_vis; // RTX
+		u32 env_pad510[2];
+		u32 env_pad512[24];
 	};
-	static_assert(sizeof(EnvConstants) == 256, "EnvConstants must be 256 bytes for root CBV");
+	static_assert(sizeof(EnvConstants) == 512, "EnvConstants must be 512 bytes for root CBV");
 
-	// RTX: local lights for the GI / reflection hit shading (rt_common.hlsli GILight), one block per env ring slot
+	static constexpr u32 kLightFlagSpot = 1u << 0;
+	static constexpr u32 kLightFlagArea = 1u << 1;
+	static constexpr u32 kLightFlagHud = 1u << 2;
+	static constexpr u32 kLightFlagShadow = 1u << 3;
+	static constexpr u32 kLightFlagHasProj = 1u << 4;
+	static constexpr u32 kLightFlagRestir = 1u << 5;
+	static constexpr u32 kLightFlagVolumetric = 1u << 6;
+
+	// RTX: local lights for GI / reflection / fog / ReSTIR, one block per env ring slot
 	struct GILightGPU
 	{
 		float pos[3];
@@ -680,9 +780,18 @@ namespace
 		float haze_range;
 		u32 player;
 		u32 gi_enabled;
+		float range;
+		float radius;
+		float exclude;
+		u32 flags;
+		u32 proj_srv;
+		u32 aux_idx;
+		float power;
+		u32 pad;
 	};
-	static_assert(sizeof(GILightGPU) == 64, "GILightGPU must match GILight in rt_common.hlsli");
+	static_assert(sizeof(GILightGPU) == 96, "GILightGPU must match GILight in rt_common.hlsli");
 	const u32 kGILightsMax = 64;
+	const u32 kLightsMax = 1024;
 
 	struct GIProbeTask
 	{
@@ -738,6 +847,18 @@ namespace
 		d.Buffer.StructureByteStride = stride;
 		d.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
 		HW.pDevice->Native()->CreateShaderResourceView(buf, &d, cpu);
+	}
+
+	void struct_buffer_uav(ID3D12Resource* buf, UINT count, UINT stride, D3D12_CPU_DESCRIPTOR_HANDLE cpu)
+	{
+		D3D12_UNORDERED_ACCESS_VIEW_DESC u = {};
+		u.Format = DXGI_FORMAT_UNKNOWN;
+		u.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+		u.Buffer.FirstElement = 0;
+		u.Buffer.NumElements = _max(count, 1u);
+		u.Buffer.StructureByteStride = stride;
+		u.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_NONE;
+		HW.pDevice->Native()->CreateUnorderedAccessView(buf, nullptr, &u, cpu);
 	}
 
 	DXGI_FORMAT srv_format(DXGI_FORMAT f)
@@ -941,6 +1062,39 @@ namespace
 		u32 reason = 0; // 0 ok, 1 no_uv, 2 no_tex, 3 no_surf, 4 no_desc, 5 badfmt
 	};
 
+	// RTX: emissive mesh instances tracked as area light candidates
+	struct AreaEmitterCPU
+	{
+		u32 blas_idx = 0;
+		u32 local_geom_idx = 0;
+		u32 inst_id = 0;
+		u32 geom_idx = 0;
+		u32 is_dyn = 0;
+		u32 tri_count = 0;
+		u32 cdf_offset = 0xFFFFFFFFu;
+		u32 flags = 0;
+		Fmatrix xform = Fidentity;
+		Fvector center = { 0.f, 0.f, 0.f };
+		float radius = 0.f;
+		float total_area = 0.f;
+	};
+
+	struct AreaEmitterGPU
+	{
+		u32 geom_idx;
+		u32 is_dyn;
+		u32 tri_count;
+		u32 cdf_offset;
+		float xform_row0[4];
+		float xform_row1[4];
+		float xform_row2[4];
+		float total_area;
+		float est_power;
+		u32 inst_id;
+		u32 geom_local_idx;
+	};
+	static_assert(sizeof(AreaEmitterGPU) == 80, "AreaEmitterGPU must match HLSL");
+
 	struct Scene
 	{
 		static const UINT kRing = 4; // upload instance/bone buffers in flight (matches dx12 kFrames + 1)
@@ -1016,6 +1170,13 @@ namespace
 		std::vector<LeafTexture> textures;
 		std::unordered_map<CTexture*, u32> tex_map;
 		std::unordered_map<u64, VisMatCache> vis_mat_cache;
+
+		// RTX: emissive area light sources and level triangle-area CDF buffer
+		std::vector<AreaEmitterCPU> static_emitters;
+		std::vector<AreaEmitterCPU> dyn_emitters;
+		ID3D12Resource* area_cdf_buf = nullptr;
+		StaticView area_cdf_srv = {};
+		bool area_cdf_view = false;
 
 		u32 stat_geom_total = 0;
 		u32 stat_geom_static = 0;
@@ -1134,6 +1295,13 @@ namespace
 			textures.clear();
 			tex_map.clear();
 			vis_mat_cache.clear();
+			static_emitters.clear();
+			dyn_emitters.clear();
+			safe_release(area_cdf_buf);
+			if (area_cdf_view && HW.pContext)
+				HW.pContext->FreeStaticDescriptor(area_cdf_srv.cpu);
+			area_cdf_srv = {};
+			area_cdf_view = false;
 			stat_geom_total = stat_geom_static = stat_geom_trees = stat_geom_grass = 0;
 			stat_nomat_no_uv = stat_nomat_no_tex = stat_nomat_no_surf = stat_nomat_no_desc = stat_nomat_badfmt = 0;
 			stat_geom_table_bytes = 0;
@@ -1327,7 +1495,7 @@ namespace
 		return false;
 	}
 
-	// RTX: the legacy material of a non-terrain geometry for the reflection hits (docs/research/material_inputs.md):
+	// RTX: the legacy material of a non-terrain geometry for the reflection hits :
 	// the bump texture (s_bump: gloss in .r, tangent normal in .wzy) and xmaterial of the base texture, which the raster
 	// passes in L_material.w (r4.h apply_lmaterial) and Atmospherics turns into roughness, F0 and metalness.
 	void fill_legacy_material(const ref_shader& sh, CTexture* base, GeomInfo& gi)
@@ -1364,6 +1532,8 @@ namespace
 			}
 		}
 	}
+
+	#include "rt_materials_cpu.h"
 
 	// Fill GeomInfo for a static/tree/rigid visual; returns reason (0 = full mat ok, >0 = missing material)
 	u32 build_visual_geom_info(const ref_shader& sh, const IRender_Mesh* mesh, u32 ibase, const VBInfo& vi,
@@ -1404,6 +1574,34 @@ namespace
 			fill_terrain_layers(sh, gi);
 		if ((gi.flags & kGeomTerrain) == 0u)
 			fill_legacy_material(sh, tex, gi);
+		if (sh._get())
+		{
+			ShaderElement* em_se = nullptr;
+			for (u32 ei : { 4u, 0u, 1u })
+			{
+				ShaderElement* se = sh->E[ei]._get();
+				if (se && se->flags.bEmissive)
+				{
+					em_se = se;
+					break;
+				}
+			}
+			if (em_se)
+			{
+				gi.flags |= kGeomEmissive;
+				LPCSTR psn = (!em_se->passes.empty() && em_se->passes[0]->ps._get() && em_se->passes[0]->ps->cName.size())
+				                 ? em_se->passes[0]->ps->cName.c_str()
+				                 : nullptr;
+				if (psn)
+				{
+					if (strstr(psn, "accum_emissivelel"))
+						gi.flags |= kGeomEmissivePda | kGeomEmissiveWhite;
+					else if (strstr(psn, "accum_emissivel") || strstr(psn, "models_selflight_det_emissive") ||
+					         strstr(psn, "accum_emissive_glowo") || strstr(psn, "pda_overlay"))
+						gi.flags |= kGeomEmissivePda;
+				}
+			}
+		}
 		return 0;
 	}
 
@@ -1432,6 +1630,12 @@ namespace
 			return false;
 
 		s_scene.release();
+		mat_load();
+		s_mat_coverage.clear();
+		s_mat_texinfo.clear();
+		s_mat_dynamic_triangles.clear();
+		s_mat_readbacks.clear();
+		// RTX: the player's adjustments are kept by texture name; the GPU rows are rebuilt from the scene's views
 		const std::map<dx12::Resource*, VBInfo> infos = vb_infos();
 		auto batch = std::make_shared<BuildBatch>();
 		std::map<std::pair<dx12::Resource*, dx12::Resource*>, u32> static_blas; // (vb, ib) -> batch->blas index
@@ -1452,6 +1656,8 @@ namespace
 		std::vector<TreeWindSource> wind_trees;
 		std::vector<dx12::Resource*> wind_refs;
 		std::vector<u32> static_list;
+		std::vector<AreaEmitterCPU> emissives;
+		std::vector<float> area_cdf_data;
 		u32 n_static = 0, n_tree = 0, n_skipped = 0, n_badfmt = 0, n_water = 0;
 		u32 nomat_no_uv = 0, nomat_no_tex = 0, nomat_no_surf = 0, nomat_no_desc = 0;
 		u64 tris_static = 0, tris_tree = 0;
@@ -1566,6 +1772,15 @@ namespace
 				const SPass* pass = &*sh->E[ei]->passes[0];
 				if (pass->ps._get() && *pass->ps->cName && strstr(*pass->ps->cName, "aref"))
 					return true;
+				// RTX: def_aref with "Alpha-blend" on (GAMMA's barbed wire, camo nets) draws a blended forward pass (lmapE / vert)
+				// instead of deffer_*_aref: without this it was an opaque quad in the RT scene and cast a solid black shadow
+				if (pass->state._get())
+				{
+					D3D_BLEND_DESC bd = {};
+					pass->state->state_code.UpdateDesc(bd);
+					if (bd.RenderTarget[0].BlendEnable)
+						return true;
+				}
 			}
 			return false;
 		};
@@ -1668,6 +1883,63 @@ namespace
 					g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
 					n_static_alpha++;
 				}
+				mat_assign(V, gi, mesh, vi, ibase, icount / 3, true);
+				if ((gi.flags & kGeomEmissive) != 0u && (gi.flags & kGeomHasMat) != 0u)
+				{
+					const auto& vb = mat_read_buffer(mesh->p_rm_Vertices);
+					const auto& ib = mat_read_buffer(mesh->p_rm_Indices);
+					const u32 tris = icount / 3;
+					if (!vb.empty() && ib.size() >= size_t(ibase + tris * 3) * 2 && tris > 0)
+					{
+						const u32 cdf_off = u32(area_cdf_data.size());
+						float total_a = 0.f;
+						Fvector bmin = { FLT_MAX, FLT_MAX, FLT_MAX }, bmax = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
+						bool valid = true;
+						for (u32 t = 0; t < tris; ++t)
+						{
+							Fvector v[3];
+							for (u32 k = 0; k < 3; ++k)
+							{
+								u16 idx = 0;
+								memcpy(&idx, ib.data() + size_t(ibase + t * 3 + k) * 2, 2);
+								const size_t off = size_t(mesh->vBase + idx) * vi.stride + vi.pos_offset;
+								if (off + 12 > vb.size()) { valid = false; break; }
+								memcpy(&v[k], vb.data() + off, 12);
+								bmin.min(v[k]);
+								bmax.max(v[k]);
+							}
+							if (!valid) break;
+							Fvector e1, e2, cr;
+							e1.sub(v[1], v[0]);
+							e2.sub(v[2], v[0]);
+							cr.crossproduct(e1, e2);
+							total_a += cr.magnitude() * 0.5f;
+							area_cdf_data.push_back(total_a);
+						}
+						if (valid && total_a > 1e-5f)
+						{
+							for (u32 t = 0; t < tris; ++t)
+								area_cdf_data[cdf_off + t] /= total_a;
+							area_cdf_data[cdf_off + tris - 1] = 1.f;
+							AreaEmitterCPU em;
+							em.blas_idx = it->second;
+							em.local_geom_idx = u32(batch->blas[it->second].geoms.size());
+							em.is_dyn = 0;
+							em.tri_count = tris;
+							em.cdf_offset = cdf_off;
+							em.flags = gi.flags;
+							em.xform.identity();
+							em.center.add(bmin, bmax).mul(0.5f);
+							em.radius = bmin.distance_to(bmax) * 0.5f;
+							em.total_area = total_a;
+							emissives.push_back(em);
+						}
+						else
+						{
+							area_cdf_data.resize(cdf_off);
+						}
+					}
+				}
 				batch->blas[it->second].geoms.push_back(g);
 				batch->blas[it->second].geom_infos.push_back(gi);
 				n_static++;
@@ -1693,6 +1965,7 @@ namespace
 					{
 						n_opaque_trees++;
 					}
+					mat_assign(V, gi, mesh, vi, ibase, icount / 3, false);
 					TreeBlasEntry tbe;
 					tbe.blas_idx = u32(batch->blas.size());
 					tbe.gi = gi;
@@ -1882,6 +2155,7 @@ namespace
 			}
 		}
 
+		s_mat_readbacks.clear(); // RTX: CPU copies never survive classification
 		// Flatten per-geometry material info into s_scene.base_geoms so InstanceID + GeometryIndex indexes it directly
 		std::vector<GeomInfo> base_geoms;
 		std::vector<u32> static_geom_base(batch->blas.size(), kInstanceNoMat);
@@ -2006,6 +2280,27 @@ namespace
 			s_scene.geom_base_buf->Unmap(0, nullptr);
 		}
 		s_scene.base_geoms.swap(base_geoms);
+		for (AreaEmitterCPU& em : emissives)
+		{
+			em.inst_id = static_geom_base[em.blas_idx];
+			em.geom_idx = em.inst_id + em.local_geom_idx;
+		}
+		s_scene.static_emitters.swap(emissives);
+		if (area_cdf_data.empty())
+			area_cdf_data.push_back(1.f);
+		const u64 cdf_bytes = u64(area_cdf_data.size()) * sizeof(float);
+		s_scene.area_cdf_buf = create_buffer(cdf_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE,
+		                                     D3D12_RESOURCE_STATE_GENERIC_READ);
+		if (s_scene.area_cdf_buf && SUCCEEDED(s_scene.area_cdf_buf->Map(0, nullptr, &p)))
+		{
+			memcpy(p, area_cdf_data.data(), cdf_bytes);
+			s_scene.area_cdf_buf->Unmap(0, nullptr);
+		}
+		if (s_scene.area_cdf_buf && alloc_view(s_scene.area_cdf_srv))
+		{
+			struct_buffer_view(s_scene.area_cdf_buf, u32(area_cdf_data.size()), sizeof(float), s_scene.area_cdf_srv.cpu);
+			s_scene.area_cdf_view = true;
+		}
 		s_scene.stat_geom_total = u32(s_scene.base_geoms.size());
 		s_scene.stat_geom_static = n_geom_static;
 		s_scene.stat_geom_trees = n_geom_trees;
@@ -2936,13 +3231,15 @@ namespace
 
 	// Device-lifetime env constant buffers (b1) and sky/env cubemap SRVs on a 4-frame ring
 	ID3D12Resource* s_env_cb_ring[Scene::kRing] = {};
+	ID3D12Resource* s_mat_buf[Scene::kRing] = {};
+	StaticView s_mat_views[Scene::kRing] = {};
 	StaticView s_sky_views[Scene::kRing][4] = {};
 	ID3D12Resource* s_sky_natives[Scene::kRing][4] = {};
 	bool s_sky_views_alloc = false;
 	u32 s_env_ring_slot = 0;
 	u32 s_env_last_frame = u32(-1);
 	D3D12_GPU_VIRTUAL_ADDRESS s_env_cb_va = 0;
-	// RTX: local lights for hit shading, kGILightsMax per env ring slot, persistently mapped
+	// RTX: local lights for hit shading / fog / ReSTIR, kLightsMax per env ring slot, persistently mapped
 	ID3D12Resource* s_gi_lights_buf = nullptr;
 	GILightGPU* s_gi_lights_ptr = nullptr;
 	StaticView s_gi_lights_srv = {};
@@ -2951,14 +3248,260 @@ namespace
 	u32 s_gi_lights_n = 0;
 	u32 s_gi_lights_static_skipped = 0; // RTX: xrLC static lights left out (the R4 raster does not draw them)
 	xr_vector<const light*> s_gi_lights_prev; // RTX: last frame's set, kept with a bonus so it does not reshuffle
+	xr_vector<const light*> s_frame_lights_cpu; // RTX: lights uploaded this frame, indexed identically to GPU buffer
+	std::unordered_set<const light*> s_restir_covered; // RTX: lights evaluated by ReSTIR DI (skipped on raster)
+	float s_restir_ms = 0.f;
+
+	// RTX: projector texture SRV cache for spot lights with custom cookie textures
+	struct ProjTexEntry
+	{
+		StaticView view = {};
+		dx12::Resource* held = nullptr;
+		ID3D12Resource* native = nullptr;
+	};
+	std::unordered_map<CTexture*, ProjTexEntry> s_proj_cache;
+	xr_vector<dx12::Resource*> s_proj_reads;
+
+	u32 proj_tex_srv(CTexture* tx)
+	{
+		if (!tx)
+			return 0xFFFFFFFFu;
+		dx12::Resource* s = tx->surface_get();
+		if (!s)
+			return 0xFFFFFFFFu;
+		if (!s->Native() || s->m_dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D)
+		{
+			s->Release();
+			return 0xFFFFFFFFu;
+		}
+		auto it = s_proj_cache.find(tx);
+		if (it == s_proj_cache.end())
+		{
+			ProjTexEntry e;
+			if (!alloc_view(e.view))
+			{
+				s->Release();
+				return 0xFFFFFFFFu;
+			}
+			texture_view(s->Native(), e.view.cpu);
+			e.held = s;
+			e.native = s->Native();
+			it = s_proj_cache.emplace(tx, e).first;
+		}
+		else
+		{
+			if (it->second.native != s->Native())
+			{
+				if (it->second.held)
+					it->second.held->Release();
+				it->second.held = s;
+				it->second.native = s->Native();
+				texture_view(s->Native(), it->second.view.cpu);
+			}
+			else
+			{
+				s->Release();
+			}
+		}
+		if (it->second.held && std::find(s_proj_reads.begin(), s_proj_reads.end(), it->second.held) == s_proj_reads.end())
+			s_proj_reads.push_back(it->second.held);
+		return it->second.view.index;
+	}
+
+	void release_proj_cache()
+	{
+		for (auto& kv : s_proj_cache)
+		{
+			if (kv.second.held)
+				kv.second.held->Release();
+			if (HW.pContext && kv.second.view.cpu.ptr)
+				HW.pContext->FreeStaticDescriptor(kv.second.view.cpu);
+		}
+		s_proj_cache.clear();
+		s_proj_reads.clear();
+	}
+
+	// RTX: GPU world-space light grid (32x16x32 = 16384 cells, 8 m each = +-128 m XZ / +-64 m Y)
+	static constexpr u32 kLightGridDims[3] = { 32u, 16u, 32u };
+	static constexpr u32 kLightGridCells = kLightGridDims[0] * kLightGridDims[1] * kLightGridDims[2]; // 16384
+	static constexpr float kLightGridCell = 8.0f;
+	static constexpr u32 kLightGridMaxIndices = 262144u;
+	struct StructBuf
+	{
+		ID3DBuffer* buf = nullptr;
+		StaticView srv = {};
+		StaticView uav = {};
+		bool alloc = false;
+	};
+	StructBuf s_lg_counts, s_lg_offsets, s_lg_group_sums, s_lg_indices;
+	ID3D12PipelineState* s_lg_count_pso = nullptr;
+	ID3D12PipelineState* s_lg_scan_pso = nullptr;
+	ID3D12PipelineState* s_lg_fill_pso = nullptr;
+	bool s_lg_count_failed = false, s_lg_scan_failed = false, s_lg_fill_failed = false;
+	u32 s_lg_built_frame = u32(-1);
+	float s_lg_origin[3] = { 0.f, 0.f, 0.f };
+
+	bool make_struct_buf(StructBuf& sb, u32 count, u32 stride)
+	{
+		if (sb.buf && sb.alloc)
+			return true;
+		if (!sb.alloc)
+		{
+			if (!alloc_view(sb.srv) || !alloc_view(sb.uav))
+				return false;
+			sb.alloc = true;
+		}
+		safe_release(sb.buf);
+		D3D11_BUFFER_DESC bd = {};
+		bd.ByteWidth = count * stride;
+		bd.Usage = D3D11_USAGE_DEFAULT;
+		bd.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+		bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+		bd.StructureByteStride = stride;
+		if (FAILED(HW.pDevice->CreateBuffer(&bd, nullptr, &sb.buf)) || !sb.buf)
+			return false;
+		struct_buffer_view(sb.buf->Native(), count, stride, sb.srv.cpu);
+		struct_buffer_uav(sb.buf->Native(), count, stride, sb.uav.cpu);
+		return true;
+	}
+
+	void release_struct_buf(StructBuf& sb)
+	{
+		safe_release(sb.buf);
+		if (sb.alloc && HW.pContext)
+		{
+			HW.pContext->FreeStaticDescriptor(sb.srv.cpu);
+			HW.pContext->FreeStaticDescriptor(sb.uav.cpu);
+		}
+		sb.alloc = false;
+		sb.srv = sb.uav = {};
+	}
+
+	bool ensure_light_grid()
+	{
+		return make_struct_buf(s_lg_counts, kLightGridCells, 4u) &&
+		       make_struct_buf(s_lg_offsets, kLightGridCells, 4u) &&
+		       make_struct_buf(s_lg_group_sums, 64u, 4u) &&
+		       make_struct_buf(s_lg_indices, kLightGridMaxIndices, 4u);
+	}
+
+	void release_light_grid()
+	{
+		release_struct_buf(s_lg_counts);
+		release_struct_buf(s_lg_offsets);
+		release_struct_buf(s_lg_group_sums);
+		release_struct_buf(s_lg_indices);
+		safe_release(s_lg_count_pso);
+		safe_release(s_lg_scan_pso);
+		safe_release(s_lg_fill_pso);
+		s_lg_count_failed = s_lg_scan_failed = s_lg_fill_failed = false;
+		s_lg_built_frame = u32(-1);
+	}
+
+	static constexpr u32 kAreaLightsMax = 128u;
+	static constexpr u32 kAreaHashSize = 512u;
+	ID3D12Resource* s_area_buf = nullptr;
+	AreaEmitterGPU* s_area_ptr = nullptr;
+	StaticView s_area_srv = {};
+	bool s_area_view = false;
+	ID3D12Resource* s_area_hash_buf = nullptr;
+	u32* s_area_hash_ptr = nullptr;
+	StaticView s_area_hash_srv = {};
+	bool s_area_hash_view = false;
+	u32 s_area_lights_n = 0;
+	ID3D12Resource* s_res_remap_buf = nullptr;
+	u32* s_res_remap_ptr = nullptr;
+	StaticView s_res_remap_srv = {};
+	bool s_res_remap_view = false;
+	xr_vector<u64> s_prev_light_keys;
+
+	bool ensure_area_lights_buf()
+	{
+		if (s_area_buf && s_area_view && s_area_hash_buf && s_area_hash_view)
+			return true;
+		if (!s_area_buf)
+		{
+			s_area_buf = create_buffer(u64(sizeof(AreaEmitterGPU)) * kAreaLightsMax * Scene::kRing, D3D12_HEAP_TYPE_UPLOAD,
+			                           D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+			if (!s_area_buf) return false;
+			void* p = nullptr;
+			if (FAILED(s_area_buf->Map(0, nullptr, &p)) || !p) { safe_release(s_area_buf); return false; }
+			s_area_ptr = static_cast<AreaEmitterGPU*>(p);
+		}
+		if (!s_area_view)
+		{
+			if (!alloc_view(s_area_srv)) return false;
+			struct_buffer_view(s_area_buf, kAreaLightsMax * Scene::kRing, sizeof(AreaEmitterGPU), s_area_srv.cpu);
+			s_area_view = true;
+		}
+		if (!s_area_hash_buf)
+		{
+			s_area_hash_buf = create_buffer(u64(kAreaHashSize) * 8u * Scene::kRing, D3D12_HEAP_TYPE_UPLOAD,
+			                                D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+			if (!s_area_hash_buf) return false;
+			void* p = nullptr;
+			if (FAILED(s_area_hash_buf->Map(0, nullptr, &p)) || !p) { safe_release(s_area_hash_buf); return false; }
+			s_area_hash_ptr = static_cast<u32*>(p);
+			memset(s_area_hash_ptr, 0xFF, u64(kAreaHashSize) * 8u * Scene::kRing);
+		}
+		if (!s_area_hash_view)
+		{
+			if (!alloc_view(s_area_hash_srv)) return false;
+			struct_buffer_view(s_area_hash_buf, kAreaHashSize * Scene::kRing, 8u, s_area_hash_srv.cpu);
+			s_area_hash_view = true;
+		}
+		if (!s_res_remap_buf)
+		{
+			s_res_remap_buf = create_buffer(u64(kLightsMax) * 4u * Scene::kRing, D3D12_HEAP_TYPE_UPLOAD,
+			                                D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+			if (s_res_remap_buf)
+			{
+				void* p = nullptr;
+				if (SUCCEEDED(s_res_remap_buf->Map(0, nullptr, &p)) && p)
+				{
+					s_res_remap_ptr = static_cast<u32*>(p);
+					memset(s_res_remap_ptr, 0xFF, u64(kLightsMax) * 4u * Scene::kRing);
+				}
+				else
+				{
+					safe_release(s_res_remap_buf);
+				}
+			}
+		}
+		if (s_res_remap_buf && !s_res_remap_view && alloc_view(s_res_remap_srv))
+		{
+			struct_buffer_view(s_res_remap_buf, kLightsMax * Scene::kRing, 4u, s_res_remap_srv.cpu);
+			s_res_remap_view = true;
+		}
+		return true;
+	}
+
+	void release_area_lights_buf()
+	{
+		if (s_area_buf && s_area_ptr) s_area_buf->Unmap(0, nullptr);
+		s_area_ptr = nullptr; safe_release(s_area_buf);
+		if (s_area_view && HW.pContext) HW.pContext->FreeStaticDescriptor(s_area_srv.cpu);
+		s_area_view = false; s_area_srv = {};
+		if (s_area_hash_buf && s_area_hash_ptr) s_area_hash_buf->Unmap(0, nullptr);
+		s_area_hash_ptr = nullptr; safe_release(s_area_hash_buf);
+		if (s_area_hash_view && HW.pContext) HW.pContext->FreeStaticDescriptor(s_area_hash_srv.cpu);
+		s_area_hash_view = false; s_area_hash_srv = {};
+		if (s_res_remap_buf && s_res_remap_ptr) s_res_remap_buf->Unmap(0, nullptr);
+		s_res_remap_ptr = nullptr; safe_release(s_res_remap_buf);
+		if (s_res_remap_view && HW.pContext) HW.pContext->FreeStaticDescriptor(s_res_remap_srv.cpu);
+		s_res_remap_view = false; s_res_remap_srv = {};
+		s_prev_light_keys.clear();
+		s_area_lights_n = 0;
+	}
 
 	bool ensure_gi_lights_buf()
 	{
+		ensure_area_lights_buf();
 		if (s_gi_lights_buf && s_gi_lights_view)
 			return true;
 		if (!s_gi_lights_buf)
 		{
-			s_gi_lights_buf = create_buffer(u64(sizeof(GILightGPU)) * kGILightsMax * Scene::kRing, D3D12_HEAP_TYPE_UPLOAD,
+			s_gi_lights_buf = create_buffer(u64(sizeof(GILightGPU)) * kLightsMax * Scene::kRing, D3D12_HEAP_TYPE_UPLOAD,
 			                                D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
 			if (!s_gi_lights_buf)
 				return false;
@@ -2974,7 +3517,7 @@ namespace
 		{
 			if (!alloc_view(s_gi_lights_srv))
 				return false;
-			struct_buffer_view(s_gi_lights_buf, kGILightsMax * Scene::kRing, sizeof(GILightGPU), s_gi_lights_srv.cpu);
+			struct_buffer_view(s_gi_lights_buf, kLightsMax * Scene::kRing, sizeof(GILightGPU), s_gi_lights_srv.cpu);
 			s_gi_lights_view = true;
 		}
 		return true;
@@ -2992,20 +3535,29 @@ namespace
 		s_gi_lights_srv = {};
 		s_gi_lights_frame = u32(-1);
 		s_gi_lights_n = 0;
+		s_frame_lights_cpu.clear();
+		s_restir_covered.clear();
+		release_proj_cache();
+		release_light_grid();
+		release_area_lights_buf();
 	}
 
 	// The lights near the camera, strongest first by a rough estimate of their reach. Lights are dynamic X-Ray objects in
 	// g_SpatialSpaceLights; unshadowed ones (fires) count too: in GI they bounce whatever the raster does with them.
 	// RTX: only the lights the raster draws. The level's static xrLC lights (bStatic) stay registered in the spatial
 	// tree but R2+ renders them only with r2_allow_r1_lights; in GI they lit rooms from lamps that are not in the frame.
-	// Last frame's lights keep a 1.5x bonus so the set does not reshuffle with every step (the cache "breathed").
-	u32 gather_gi_lights(GILightGPU* out)
+	// RTX: under rt_lights_grid 1 gather all active point/spot lights within 128 m (up to kLightsMax=1024) without the 32/64 cap.
+	u32 gather_gi_lights(GILightGPU* out, UINT slot)
 	{
 		s_gi_lights_static_skipped = 0;
+		s_frame_lights_cpu.clear();
+		s_restir_covered.clear();
+		s_proj_reads.clear();
 		if (!g_SpatialSpaceLights)
 			return 0;
+		const bool grid_mode = ps_rtx_lights_grid != 0;
 		const Fvector& cam = Device.vCameraPosition;
-		const float query_r = 48.f; // about the reach of the coarse probe cascade
+		const float query_r = grid_mode ? 128.f : 48.f;
 		static xr_vector<ISpatialShared> s_lsp;
 		s_lsp.clear();
 		g_SpatialSpaceLights->q_sphere(s_lsp, 0, STYPE_LIGHTSOURCE, cam, query_r);
@@ -3018,7 +3570,9 @@ namespace
 			if (!sp.get())
 				continue;
 			light* L = (light*)sp->dcast_Light();
-			if (!L || !L->get_active() || L->flags.bHudMode || L->range <= 0.05f)
+			if (!L || !L->get_active() || L->range <= 0.05f)
+				continue;
+			if (!grid_mode && L->flags.bHudMode)
 				continue;
 			if (L->flags.bStatic && !r1_lights)
 			{
@@ -3028,10 +3582,10 @@ namespace
 			const u32 type = L->flags.type;
 			if (type != IRender_Light::POINT && type != IRender_Light::SPOT)
 				continue;
-			if (!ps_rtx_gi_lights_player && !ps_rtx_fog_lights && L->sss_is_playerlight)
+			if (!grid_mode && !ps_rtx_gi_lights_player && !ps_rtx_fog_lights && L->sss_is_playerlight)
 				continue;
-			const float lum = _max(L->color.r, _max(L->color.g, L->color.b));
-			if (lum <= 0.01f)
+			const float lum = _max(fabsf(L->color.r), _max(fabsf(L->color.g), fabsf(L->color.b)));
+			if (lum <= (grid_mode ? 0.001f : 0.01f))
 				continue;
 			const float d = _max(cam.distance_to(L->position) - L->range, 0.f);
 			float score = lum * L->range / (1.f + d);
@@ -3040,19 +3594,27 @@ namespace
 			s_cand.push_back({ L, score });
 		}
 		std::sort(s_cand.begin(), s_cand.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
-		const u32 cap = ps_rtx_fog_lights ? kGILightsMax : u32(_max(0, _min(ps_rtx_gi_lights_max, int(kGILightsMax))));
+		const u32 cap = grid_mode ? kLightsMax : (ps_rtx_fog_lights ? kGILightsMax : u32(_max(0, _min(ps_rtx_gi_lights_max, int(kGILightsMax)))));
 		const u32 n = _min(cap, u32(s_cand.size()));
+		if (grid_mode && n > 1u)
+			std::sort(s_cand.begin(), s_cand.begin() + n, [](const Cand& a, const Cand& b) { return a.L < b.L; });
 		s_gi_lights_prev.clear();
 		for (u32 i = 0; i < n; ++i)
+		{
 			s_gi_lights_prev.push_back(s_cand[i].L);
+			s_frame_lights_cpu.push_back(s_cand[i].L);
+		}
 		for (u32 i = 0; i < n; ++i)
 		{
 			const light* L = s_cand[i].L;
 			GILightGPU& g = out[i];
+			g = {};
 			const float r = L->range * 0.95f; // as accum_point / accum_spot
 			g.pos[0] = L->position.x; g.pos[1] = L->position.y; g.pos[2] = L->position.z;
 			g.range_rsq = 1.f / (r * r);
-			g.dir[0] = L->direction.x; g.dir[1] = L->direction.y; g.dir[2] = L->direction.z;
+			Fvector ldir = L->direction;
+			ldir.normalize_safe();
+			g.dir[0] = ldir.x; g.dir[1] = ldir.y; g.dir[2] = ldir.z;
 			if (L->flags.type == IRender_Light::SPOT)
 			{
 				const float half = _min(L->cone * 0.5f, PI_DIV_2 * 0.98f);
@@ -3069,13 +3631,171 @@ namespace
 			const float fade = ps_ssfx_volumetric.x > 0.f ? ps_ssfx_volumetric.y * (1.f - _min(_max((cam.distance_to(L->position) - 20.f) * 0.01f, 0.f), 1.f)) : L->m_volumetric_intensity;
 			g.haze = L->flags.bVolumetric ? _max(fade, 0.f) : 0.f;
 			g.haze_range = _max(0.f, _min(L->m_volumetric_distance, 1.f));
-			// RTX: the player's own torch (GAMMA: headlamp spot flagged by SSS + its omni beside the camera), as the
-			// RT light shadows tell it (light_shadows): no new game-side flag, the engine already knows these.
-			g.player = (L->sss_is_playerlight || cam.distance_to(L->position) < 1.5f) ? 1u : 0u;
-			g.gi_enabled = ps_rtx_gi_lights && i < u32(_max(ps_rtx_gi_lights_max, 0)) && (ps_rtx_gi_lights_player || !L->sss_is_playerlight) ? 1u : 0u;
+			// RTX: only explicit player lights (Torch/Flashlight light_render + light_omni); never hijack world lamps/campfires by proximity
+			g.player = L->sss_is_playerlight ? 1u : 0u;
+			const bool hud = L->flags.bHudMode != 0;
+			const bool gi_allow = grid_mode ? (!hud && (ps_rtx_gi_lights_player || !L->sss_is_playerlight))
+			                                : (i < u32(_max(ps_rtx_gi_lights_max, 0)) && (ps_rtx_gi_lights_player || !L->sss_is_playerlight));
+			g.gi_enabled = (ps_rtx_gi_lights && gi_allow) ? 1u : 0u;
 
+			g.range = r;
+			g.radius = (L->flags.type == IRender_Light::SPOT) ? _min(ps_rtx_light_radius * 0.5f, 0.35f) : _min(ps_rtx_light_radius * 0.7f, 0.35f);
+			g.exclude = g.player ? _max(_max(ps_rtx_light_exclude, 0.f), ps_rtx_light_exclude_player) : _max(ps_rtx_light_exclude, 0.f);
+			g.proj_srv = 0xFFFFFFFFu;
+			u32 fl = 0u;
+			if (L->flags.type == IRender_Light::SPOT) fl |= kLightFlagSpot;
+			if (hud) fl |= kLightFlagHud;
+			if (L->flags.bShadow) fl |= kLightFlagShadow;
+			if (L->flags.bVolumetric) fl |= kLightFlagVolumetric;
+			if (grid_mode && L->flags.type == IRender_Light::SPOT && L->s_spot._get())
+			{
+				const ref_shader& sh = L->s_spot;
+				if (sh->E[0]._get() && !sh->E[0]->passes.empty() && sh->E[0]->passes[0]->T._get() && !sh->E[0]->passes[0]->T->empty())
+				{
+					CTexture* ptex = (*sh->E[0]->passes[0]->T)[0].second._get();
+					const u32 psrv = proj_tex_srv(ptex);
+					if (psrv != 0xFFFFFFFFu)
+					{
+						g.proj_srv = psrv;
+						fl |= kLightFlagHasProj;
+					}
+				}
+			}
+			g.flags = fl;
+			g.power = _max(fabsf(L->color.r), _max(fabsf(L->color.g), fabsf(L->color.b))) * L->range;
+			const float l_spec = u_diffuse2s(L->color.r, L->color.g, L->color.b);
+			memcpy(&g.pad, &l_spec, sizeof(float));
+			if (grid_mode && ps_rtx_restir_di && !hud && g.player == 0u && (fl & kLightFlagHasProj) == 0u)
+			{
+				g.flags |= kLightFlagRestir;
+				s_restir_covered.insert(L);
+			}
 		}
-		return n;
+		s_area_lights_n = 0;
+		if (s_area_hash_ptr)
+			memset(s_area_hash_ptr + u64(slot) * kAreaHashSize * 2u, 0xFF, u64(kAreaHashSize) * 8u);
+		u32 total = n;
+		if (grid_mode && ps_rtx_emissive && ps_rtx_emissive_lights && ps_rtx_emissive_lights_max > 0 &&
+		    s_area_ptr && s_area_hash_ptr && total < kLightsMax)
+		{
+			const float pda_mult = g_pGamePersistent ? _max(g_pGamePersistent->pda_shader_data.pda_display_factor, 0.f) : 0.f;
+			struct EmCand { const AreaEmitterCPU* em; float score; float power; float range; float mult; };
+			static xr_vector<EmCand> s_em_cand;
+			s_em_cand.clear();
+			auto consider_em = [&](const AreaEmitterCPU& em) {
+				const float mult = (em.flags & kGeomEmissivePda) ? pda_mult : 16.f;
+				if (mult <= 0.05f) return;
+				const float d = cam.distance_to(em.center);
+				if (d > 48.f + em.radius) return;
+				// Exclude emitters co-located with an active analytical light so we never double-count lamp fixtures
+				const float co_r = _max(em.radius + 0.9f, 1.25f);
+				const float co_r2 = co_r * co_r;
+				for (u32 j = 0; j < n; ++j)
+				{
+					const light* AL = s_cand[j].L;
+					if (AL->flags.bHudMode || AL->sss_is_playerlight)
+						continue;
+					if (em.center.distance_to_sqr(AL->position) <= co_r2)
+						return;
+				}
+				const float power = mult * _min(_max(em.total_area, 0.02f), 4.f);
+				const float eff_r = clampr(sqrtf(power * 6.f) + em.radius, 4.f, 24.f);
+				const float score = power / (1.f + _max(d - em.radius, 0.f) * _max(d - em.radius, 0.f));
+				s_em_cand.push_back({ &em, score, power, eff_r, mult });
+			};
+			for (const AreaEmitterCPU& em : s_scene.static_emitters) consider_em(em);
+			for (const AreaEmitterCPU& em : s_scene.dyn_emitters) consider_em(em);
+			std::sort(s_em_cand.begin(), s_em_cand.end(), [](const EmCand& a, const EmCand& b) { return a.score > b.score; });
+			const u32 cap_em = _min(u32(s_em_cand.size()), _min(u32(_max(ps_rtx_emissive_lights_max, 0)), _min(kAreaLightsMax, kLightsMax - total)));
+			AreaEmitterGPU* aout = s_area_ptr + u64(slot) * kAreaLightsMax;
+			u32* htbl = s_area_hash_ptr + u64(slot) * kAreaHashSize * 2u;
+			for (u32 k = 0; k < cap_em; ++k)
+			{
+				const EmCand& ec = s_em_cand[k];
+				const AreaEmitterCPU& em = *ec.em;
+				AreaEmitterGPU& ag = aout[k];
+				ag.geom_idx = em.geom_idx;
+				ag.is_dyn = em.is_dyn;
+				ag.tri_count = em.tri_count;
+				ag.cdf_offset = em.cdf_offset;
+				ag.xform_row0[0] = em.xform._11; ag.xform_row0[1] = em.xform._21; ag.xform_row0[2] = em.xform._31; ag.xform_row0[3] = em.xform._41;
+				ag.xform_row1[0] = em.xform._12; ag.xform_row1[1] = em.xform._22; ag.xform_row1[2] = em.xform._32; ag.xform_row1[3] = em.xform._42;
+				ag.xform_row2[0] = em.xform._13; ag.xform_row2[1] = em.xform._23; ag.xform_row2[2] = em.xform._33; ag.xform_row2[3] = em.xform._43;
+				ag.total_area = em.total_area;
+				ag.est_power = ec.power;
+				ag.inst_id = em.inst_id;
+				ag.geom_local_idx = em.local_geom_idx;
+
+				// Hash (inst_id, local_geom_idx) for O(1) rt_gip exclusion
+				u32 h = (em.inst_id * 73856093u ^ em.local_geom_idx * 19349663u) & (kAreaHashSize - 1u);
+				for (u32 p = 0; p < 16u; ++p)
+				{
+					const u32 idx = (h + p) & (kAreaHashSize - 1u);
+					if (htbl[idx * 2u] == 0xFFFFFFFFu)
+					{
+						htbl[idx * 2u] = em.inst_id;
+						htbl[idx * 2u + 1u] = em.local_geom_idx;
+						break;
+					}
+				}
+
+				GILightGPU& g = out[total + k];
+				g = {};
+				g.pos[0] = em.center.x; g.pos[1] = em.center.y; g.pos[2] = em.center.z;
+				g.range_rsq = 1.f / (ec.range * ec.range);
+				g.dir[1] = 1.f;
+				g.cos_half = -2.f;
+				g.cos_full = -3.f;
+				const float c_est = clampr(ec.mult * 0.1f, 0.2f, 2.f);
+				g.color[0] = g.color[1] = g.color[2] = c_est;
+				g.range = ec.range;
+				g.radius = em.radius;
+				g.exclude = 0.05f;
+				g.flags = kLightFlagArea | kLightFlagShadow | kLightFlagRestir;
+				g.proj_srv = 0xFFFFFFFFu;
+				g.aux_idx = slot * kAreaLightsMax + k;
+				g.power = ec.power;
+			}
+			s_area_lights_n = cap_em;
+			total += cap_em;
+		}
+		if (s_res_remap_ptr)
+		{
+			u32* rmap = s_res_remap_ptr + u64(slot) * kLightsMax;
+			memset(rmap, 0xFF, u64(kLightsMax) * 4u);
+			struct KeyIdx { u64 key; u32 idx; };
+			static xr_vector<KeyIdx> s_cur_map;
+			static xr_vector<u64> s_cur_keys;
+			s_cur_map.clear();
+			s_cur_keys.clear();
+			s_cur_map.reserve(total);
+			s_cur_keys.reserve(total);
+			for (u32 i = 0; i < n; ++i)
+			{
+				const u64 k = u64(reinterpret_cast<uintptr_t>(s_cand[i].L)) & ~(1ull << 63);
+				s_cur_keys.push_back(k);
+				s_cur_map.push_back({ k, i });
+			}
+			const AreaEmitterGPU* aout_ro = s_area_ptr ? (s_area_ptr + u64(slot) * kAreaLightsMax) : nullptr;
+			for (u32 k = 0; k < s_area_lights_n && aout_ro; ++k)
+			{
+				const u64 key = (1ull << 63) | (u64(aout_ro[k].inst_id) << 32) | u64(aout_ro[k].geom_local_idx);
+				s_cur_keys.push_back(key);
+				s_cur_map.push_back({ key, n + k });
+			}
+			std::sort(s_cur_map.begin(), s_cur_map.end(), [](const KeyIdx& a, const KeyIdx& b) { return a.key < b.key; });
+			const u32 pn = _min(u32(s_prev_light_keys.size()), kLightsMax);
+			for (u32 pi = 0; pi < pn; ++pi)
+			{
+				const u64 pk = s_prev_light_keys[pi];
+				auto it = std::lower_bound(s_cur_map.begin(), s_cur_map.end(), pk,
+				                           [](const KeyIdx& a, u64 v) { return a.key < v; });
+				if (it != s_cur_map.end() && it->key == pk)
+					rmap[pi] = it->idx;
+			}
+			s_prev_light_keys.swap(s_cur_keys);
+		}
+		return total;
 	}
 
 	//---------------------------------------------------------------------------------------------------------------
@@ -3382,6 +4102,9 @@ namespace
 		for (UINT i = 0; i < Scene::kRing; ++i)
 		{
 			safe_release(s_env_cb_ring[i]);
+			safe_release(s_mat_buf[i]);
+			if (s_mat_views[i].cpu.ptr && HW.pContext) HW.pContext->FreeStaticDescriptor(s_mat_views[i].cpu);
+			s_mat_views[i] = {};
 			for (int k = 0; k < 4; ++k)
 			{
 				if (s_sky_views_alloc && HW.pContext)
@@ -3435,7 +4158,55 @@ namespace
 				return 0;
 		}
 
+		mat_load();
+		if (!s_mat_buf[slot]) {
+			s_mat_buf[slot] = create_buffer(sizeof(s_mat_classes), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+			if (!s_mat_buf[slot] || !alloc_view(s_mat_views[slot])) return 0;
+			struct_buffer_view(s_mat_buf[slot], kMatRows, sizeof(RTMatClass), s_mat_views[slot].cpu);
+		}
+		void* mat_ptr = nullptr;
+		if (FAILED(s_mat_buf[slot]->Map(0, nullptr, &mat_ptr))) return 0;
+		// RTX: the per-texture adjustments by heap index (sorted for the GPU's binary search) and the global sliders
+		u32 n_tweaks = 0;
+		{
+			static size_t s_idx_n = size_t(-1);
+			static std::map<xr_string, std::vector<u32>> s_idx;
+			if (s_idx_n != s_scene.textures.size()) {
+				s_idx.clear();
+				for (const auto& t : s_scene.textures) if (t.tex._get()) s_idx[mat_name(*t.tex->cName)].push_back(t.view.index);
+				s_idx_n = s_scene.textures.size();
+			}
+			std::vector<RTTexTweak> rows;
+			for (const auto& t : s_tweaks) {
+				if (t.second.empty()) continue;
+				const auto it = s_idx.find(t.first);
+				if (it == s_idx.end()) continue;
+				const MatTweak& m = t.second;
+				for (u32 idx : it->second)
+					rows.push_back({ idx, u32(_max(m.recipe, 0)), (m.off ? 1u : 0u) | (m.recipe >= 0 ? 2u : 0u) | (m.levels ? 4u : 0u) | (m.metal ? 8u : 0u),
+						m.g_lo, m.g_hi, m.gamma, m.r_lo, m.r_hi, m.strength, m.m_prior, m.m_gw, m.m_thr, m.m_soft, m.m_rust, m.m_dark, m.m_bright });
+			}
+			std::sort(rows.begin(), rows.end(), [](const RTTexTweak& x, const RTTexTweak& y) { return x.tex < y.tex; });
+			n_tweaks = u32(_min(rows.size(), size_t(kMatMaxTweaks / 2)));
+			if (n_tweaks) memcpy(&s_mat_classes[kMatRowTweaks], rows.data(), n_tweaks * sizeof(RTTexTweak));
+			reinterpret_cast<u32*>(&s_mat_classes[12])[0] = n_tweaks;
+			const float globals[8] = { clampr(ps_rtx_mat_rough_bias, -1.f, 1.f), clampr(ps_rtx_mat_rough_contrast, 0.f, 2.f),
+				clampr(ps_rtx_mat_metal_bias, -1.f, 1.f), clampr(ps_rtx_mat_metal_contrast, 0.f, 2.f),
+				clampr(ps_rtx_mat_hud_metal_bias, -1.f, 1.f), clampr(ps_rtx_mat_hud_metal_contrast, 0.f, 2.f), 0.f, 0.f };
+			memcpy(&s_mat_classes[13], globals, sizeof(globals));
+			reinterpret_cast<u32*>(&s_mat_classes[13])[6] = u32(_max(recipe_index("trim"), 0)); // metal without a recipe
+		}
+		memcpy(mat_ptr, s_mat_classes, sizeof(RTMatClass) * (kMatRowTweaks + n_tweaks * 2));
+		s_mat_buf[slot]->Unmap(0, nullptr);
 		EnvConstants ec = {};
+		ec.mat_classes_srv = heap_index(s_mat_views[slot].cpu);
+		// turning ANY of the three controls off must restore the task-image.
+		ec.mat_enabled = ps_rtx_mat_classes && ps_rtx_mat_detail > 0.f && ps_rtx_mat_raster;
+		ec.mat_detail = ps_rtx_mat_detail;
+		ec.mat_screen_srv = s_mat_screen_frame == Device.dwFrame ? s_mat_screen_srv : 0xFFFFFFFFu;
+		ec.mat_debug_srv = s_mat_screen_frame == Device.dwFrame ? s_mat_debug_srv : 0xFFFFFFFFu;
+		ec.mat_refl_debug = ps_rtx_refl_debug;
+		ec.mat_metal = (ps_rtx_mat_metal ? 1u : 0u) | (ps_rtx_mat_metal && ps_rtx_mat_metal_hud ? 2u : 0u);
 		light* sun_light = (light*)RImplementation.Lights.sun_adapted._get();
 		if (sun_light)
 		{
@@ -3460,7 +4231,7 @@ namespace
 			    (quantize(ps_rtx_foliage_trans_grass) << 10u) | (quantize(ps_rtx_foliage_trans_self) << 20u) : 0u;
 		}
 		ec.rr_flags = rr_raw() ? 1u : 0u;
-		ec.prim_hits_srv = (ps_rtx_primary_shared && s_ph_frame == Device.dwFrame && s_ph_frame != 0) ? s_ph_srv : 0xFFFFFFFFu;
+		ec.prim_hits_srv = ((ps_rtx_primary_shared || (ps_rtx_mat_classes && ps_rtx_mat_detail > 0.f && ps_rtx_mat_raster)) && s_ph_frame == Device.dwFrame && s_ph_frame != 0) ? s_ph_srv : 0xFFFFFFFFu;
 		ec.env_pad0[2] = u32(ps_rtx_fog_phase_g * 1024.f + 0.5f) |
 		    (u32(ps_rtx_fog_torch * 256.f + 0.5f) << 10u) | (u32(ps_rtx_fog_debug) << 19u) | (u32(ps_rtx_fog_fixes) << 24u);
 		ec.sun_max_dist = ps_rtx_sun_bias.z;
@@ -3483,22 +4254,83 @@ namespace
 		ec.gi_state_srv = (s_gi_state && s_gi_views_alloc) ? s_gi_state_srv.index : 0xFFFFFFFFu;
 		ec.gi_enabled = (ps_rtx_gi_probes != 0 && s_gi_irr && s_gi_dist && s_gi_state) ? 1u : 0u;
 		ec.gi_intensity = ps_rtx_gi_intensity;
+		ec.sky_cie = _min(_max(ps_rtx_gi_sky_cie, 0.f), 1.f); // RTX
+		ec.probe_sky_vis = ps_rtx_gi_probe_sky ? 1u : 0u;
 		ec.gi_color_gbuf_srv = s_gbuf_col_alloc ? s_gbuf_col_srv.index : 0xFFFFFFFFu;
 		ec.ao_srv = ao_out_srv_index();
 		ec.gi_cam[0] = Device.vCameraPosition.x; ec.gi_cam[1] = Device.vCameraPosition.y; ec.gi_cam[2] = Device.vCameraPosition.z;
 		ec.gi_lights_srv = 0xFFFFFFFFu;
 		ec.gi_lights_scale = ps_rtx_gi_lights ? 1.f : 0.f;
-		if ((ps_rtx_gi_lights || ps_rtx_fog_lights) && ensure_gi_lights_buf())
+		ec.light_grid_origin[0] = s_lg_origin[0];
+		ec.light_grid_origin[1] = s_lg_origin[1];
+		ec.light_grid_origin[2] = s_lg_origin[2];
+		ec.light_grid_cell = kLightGridCell;
+		ec.light_grid_dims[0] = kLightGridDims[0];
+		ec.light_grid_dims[1] = kLightGridDims[1];
+		ec.light_grid_dims[2] = kLightGridDims[2];
+		ec.light_grid_counts_srv = (s_lg_counts.alloc && s_lg_counts.buf) ? s_lg_counts.srv.index : 0xFFFFFFFFu;
+		ec.light_grid_offsets_srv = (s_lg_offsets.alloc && s_lg_offsets.buf) ? s_lg_offsets.srv.index : 0xFFFFFFFFu;
+		ec.light_grid_indices_srv = (s_lg_indices.alloc && s_lg_indices.buf) ? s_lg_indices.srv.index : 0xFFFFFFFFu;
+		ec.area_emitters_srv = 0xFFFFFFFFu;
+		ec.area_cdf_srv = 0xFFFFFFFFu;
+		ec.area_hash_srv = 0xFFFFFFFFu;
+		if (ps_rtx_emissive)
+		{
+			ec.light_grid_active |= 2u;
+			ec.emissive_scale = 1.f;
+			ec.emissive_pda = g_pGamePersistent ? _max(g_pGamePersistent->pda_shader_data.pda_display_factor, 0.f) : 0.f;
+		}
+		if ((ps_rtx_gi_lights || ps_rtx_fog_lights || ps_rtx_lights_grid) && ensure_gi_lights_buf())
 		{
 			// gathered once per frame into this frame's ring slot (the ring keeps frames in flight intact)
 			if (s_gi_lights_frame != Device.dwFrame)
 			{
 				s_gi_lights_frame = Device.dwFrame;
-				s_gi_lights_n = gather_gi_lights(s_gi_lights_ptr + slot * kGILightsMax);
+				s_gi_lights_n = gather_gi_lights(s_gi_lights_ptr + slot * kLightsMax, slot);
 			}
 			ec.gi_lights_srv = s_gi_lights_srv.index;
-			ec.gi_lights_base = slot * kGILightsMax;
+			ec.gi_lights_base = slot * kLightsMax;
 			ec.gi_lights_count = s_gi_lights_n;
+			ec.lights_total_count = s_gi_lights_n;
+		}
+		if (ps_rtx_lights_grid && ps_rtx_emissive && ps_rtx_emissive_lights && s_area_lights_n > 0u && s_area_view && s_area_hash_view)
+		{
+			ec.light_grid_active |= 4u;
+			ec.area_emitters_srv = s_area_srv.index;
+			ec.area_cdf_srv = s_scene.area_cdf_view ? s_scene.area_cdf_srv.index : 0xFFFFFFFFu;
+			ec.area_count = s_area_lights_n;
+			ec.area_hash_srv = s_area_hash_srv.index;
+			ec.area_hash_base = slot * kAreaHashSize;
+		}
+		if (ps_rtx_lights_grid && ps_rtx_restir_di && s_lg_built_frame == Device.dwFrame)
+			ec.light_grid_active |= 8u;
+		const Fmatrix& iv = Device.mInvView;
+		ec.v2w0[0] = iv._11; ec.v2w0[1] = iv._12; ec.v2w0[2] = iv._13; ec.v2w0[3] = 0.f;
+		ec.v2w1[0] = iv._21; ec.v2w1[1] = iv._22; ec.v2w1[2] = iv._23; ec.v2w1[3] = 0.f;
+		ec.v2w2[0] = iv._31; ec.v2w2[1] = iv._32; ec.v2w2[2] = iv._33; ec.v2w2[3] = 0.f;
+		ec.restir_pbr[0] = ps_ssfx_lightsetup_1.x;
+		ec.restir_pbr[1] = ps_ssfx_lightsetup_1.y;
+		ec.restir_pbr[2] = ps_ssfx_florafixes_2.x;
+		ec.restir_pbr[3] = ps_ssfx_florafixes_2.y;
+		if (ps_rtx_lights_grid && s_lg_built_frame == Device.dwFrame && s_lg_counts.buf && s_lg_offsets.buf && s_lg_indices.buf)
+		{
+			ec.light_grid_active |= 1u;
+			const D3D12_RESOURCE_STATES srv_st = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+			auto add_rd = [&](dx12::Resource* r) {
+				if (!r) return;
+				for (const Read& ex : reads) if (ex.res == r) return;
+				reads.push_back({ r, srv_st });
+			};
+			add_rd(s_lg_counts.buf);
+			add_rd(s_lg_offsets.buf);
+			add_rd(s_lg_indices.buf);
+		}
+		for (dx12::Resource* pr : s_proj_reads)
+		{
+			bool dup = false;
+			for (const Read& ex : reads) if (ex.res == pr) { dup = true; break; }
+			if (!dup)
+				reads.push_back({ pr, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE });
 		}
 
 		if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
@@ -3635,6 +4467,10 @@ namespace
 	DynStats s_dyn_stats;
 
 	void log_gip_stats();
+}
+bool restir_active();
+namespace
+{
 
 	void log_dyn_stats()
 	{
@@ -3671,10 +4507,10 @@ namespace
 		    u32(s_scene.textures.size()), desc_views,
 		    level_nomat, s_scene.stat_nomat_no_uv, s_scene.stat_nomat_no_tex, s_scene.stat_nomat_no_surf,
 		    s_scene.stat_nomat_no_desc, s_scene.stat_nomat_badfmt, s_dyn_stats.dyn_nomat);
-		Msg("* RTX: gi: probes %s, apply %s (int %.2f), probes %u (%u disabled, %u relocated; per last second %u flipped, %u moved), batch %u/frame (%u rays/frame), volume %.2f MB, %.2f ms CPU; local lights %u (rt_gi_lights %d)",
+		Msg("* RTX: gi: probes %s, apply %s (int %.2f), probes %u (%u disabled, %u relocated; per last second %u flipped, %u moved), batch %u/frame (%u rays/frame), volume %.2f MB, %.2f ms CPU; local lights %u (%u area / %u static+dyn emitters, rt_gi_lights %d, rt_lights_grid %d, grid %s); ReSTIR %s (%u covered, %.3f ms GPU)",
 		    s_gi_active ? "on" : "off", gi_active() ? "on" : "off", ps_rtx_gi_intensity,
 		    s_dyn_stats.gi_probes_total, s_dyn_stats.gi_probes_disabled,
-		    s_dyn_stats.gi_probes_relocated, s_dyn_stats.gi_probe_flips, s_dyn_stats.gi_probe_moved, s_dyn_stats.gi_batch, s_dyn_stats.gi_rays_per_frame, gi_mb, s_dyn_stats.gi_cpu_ms, s_gi_lights_n, ps_rtx_gi_lights);
+		    s_dyn_stats.gi_probes_relocated, s_dyn_stats.gi_probe_flips, s_dyn_stats.gi_probe_moved, s_dyn_stats.gi_batch, s_dyn_stats.gi_rays_per_frame, gi_mb, s_dyn_stats.gi_cpu_ms, s_gi_lights_n, s_area_lights_n, u32(s_scene.static_emitters.size() + s_scene.dyn_emitters.size()), ps_rtx_gi_lights, ps_rtx_lights_grid, (s_lg_built_frame == Device.dwFrame) ? "on" : "off", restir_active() ? "on" : "off", u32(s_restir_covered.size()), s_restir_ms);
 		log_gip_stats();
 		const double refl_pct = s_dyn_stats.refl_total ? (100.0 * double(s_dyn_stats.refl_traced) / double(s_dyn_stats.refl_total)) : 0.0;
 		const float wet = g_pGamePersistent ? _min(_max(g_pGamePersistent->Environment().wetness_factor, 0.f), 1.f) : 0.f;
@@ -3731,6 +4567,7 @@ namespace
 		{
 			entry.reason = build_visual_geom_info(V->shader, mesh, ibase, vi, uv_scale, extra_flags, false, false, entry.gi);
 			entry.ok = (entry.reason == 0);
+			mat_assign(V, entry.gi, mesh, vi, ibase, mesh->dwPrimitives, false, false);
 
 		}
 		if (!entry.ok)
@@ -3890,7 +4727,9 @@ namespace
 		static std::vector<float> s_bone_upload;
 		s_dyn_inst.clear();
 		s_dyn_geoms.clear();
+		s_hud_texs.clear();
 		s_bone_upload.clear();
+		s_scene.dyn_emitters.clear();
 		auto batch = std::make_shared<DynBuild>();
 		u64 max_blas_scratch = 0;
 		u64 skin_blas_scratch_total = 0; // skin builds/refits packed side by side in the scratch (no barrier between them)
@@ -3986,6 +4825,23 @@ namespace
 			const u32 dg_idx = u32(s_dyn_geoms.size());
 			const GeomInfo gi = resolve_dyn_geom_info(V, mesh, ibase, 1.f / 1024.f, kGeomDyn, n_dyn_nomat);
 			s_dyn_geoms.push_back(gi);
+			if (collecting_hud && gi.tex != 0xFFFFFFFFu) s_hud_texs.push_back({ gi.tex, gi.flags });
+			if (!collecting_hud && (gi.flags & kGeomEmissive) != 0u && (gi.flags & kGeomHasMat) != 0u && icount >= 3)
+			{
+				AreaEmitterCPU em;
+				em.inst_id = kGeomDynBit | dg_idx;
+				em.local_geom_idx = 0u;
+				em.geom_idx = dg_idx;
+				em.is_dyn = 1u;
+				em.tri_count = icount / 3;
+				em.cdf_offset = 0xFFFFFFFFu;
+				em.flags = gi.flags;
+				em.xform = xform;
+				xform.transform_tiny(em.center, V->vis.sphere.P);
+				em.radius = _max(V->vis.sphere.R, 0.1f);
+				em.total_area = _max(4.f * PI * em.radius * em.radius * 0.25f, 0.05f);
+				s_scene.dyn_emitters.push_back(em);
+			}
 
 			D3D12_RAYTRACING_INSTANCE_DESC d = {};
 			write_instance_xform(d, xform);
@@ -4397,6 +5253,7 @@ namespace
 					gi.pos_vb = 0xFFFFFFFFu;
 				}
 				s_dyn_geoms.push_back(gi);
+				if (cand.hud && gi.tex != 0xFFFFFFFFu) s_hud_texs.push_back({ gi.tex, gi.flags });
 				part_out_off += p.mesh->vCount * 12;
 			}
 
@@ -5464,6 +6321,7 @@ namespace
 		u32 vol_kept = 0;      // traced, but their shadow map is still drawn for the volumetric light
 		u32 maps_skipped = 0;  // shadow maps not drawn
 		u32 unshadowed_point = 0, unshadowed_spot = 0;
+		u32 unshadowed_traced = 0;
 		u32 calls = 0;
 		u64 pixels = 0;        // screen rectangle pixels of the passes
 		u64 pixels_surface = 0; // of the primary ray passes
@@ -5928,13 +6786,649 @@ void hud_add(dxRender_Visual* V, const Fmatrix* xform)
 	s_hud_items.push_back({ V, *xform });
 }
 
+static void mat_check_settings();
+
 void scene_update(CRenderTarget* t)
 {
+	mat_check_settings();
 	// the same call the first RT pass of the frame would make (update_frame_scene runs once per frame), moved
 	// to the start so its cost is a scope of its own instead of sticking to whichever pass came first
 	if (!t || !ps_rtx_enable || Device.m_SecondViewport.IsSVPFrame() || !s_scene.ready || !s_scene.tlas || !check_device())
 		return;
 	update_frame_scene();
+}
+
+void prepare_lights()
+{
+	if (!ps_rtx_enable || Device.m_SecondViewport.IsSVPFrame() || !s_scene.ready || !s_scene.tlas || !check_device())
+		return;
+	if (!ps_rtx_lights_grid && !ps_rtx_gi_lights && !ps_rtx_fog_lights)
+		return;
+	if (!ensure_gi_lights_buf())
+		return;
+	if (s_env_last_frame != Device.dwFrame)
+	{
+		s_env_last_frame = Device.dwFrame;
+		s_env_ring_slot = (s_env_ring_slot + 1) % Scene::kRing;
+	}
+	const UINT slot = s_env_ring_slot;
+	if (s_gi_lights_frame != Device.dwFrame)
+	{
+		s_gi_lights_frame = Device.dwFrame;
+		s_gi_lights_n = gather_gi_lights(s_gi_lights_ptr + slot * kLightsMax, slot);
+	}
+	s_lg_built_frame = u32(-1);
+	if (!ps_rtx_lights_grid || s_gi_lights_n == 0u || !s_scene.geom_base_buf)
+		return;
+	if (!ensure_light_grid() ||
+	    !create_pipeline(L"rt_light_grid_count.hlsl", s_lg_count_pso, s_lg_count_failed) ||
+	    !create_pipeline(L"rt_light_grid_scan.hlsl", s_lg_scan_pso, s_lg_scan_failed) ||
+	    !create_pipeline(L"rt_light_grid_fill.hlsl", s_lg_fill_pso, s_lg_fill_failed))
+		return;
+	const Fvector& cam = Device.vCameraPosition;
+	const float half_xz = kLightGridCell * float(kLightGridDims[0]) * 0.5f;
+	const float half_y = kLightGridCell * float(kLightGridDims[1]) * 0.5f;
+	s_lg_origin[0] = floorf((cam.x - half_xz) / kLightGridCell) * kLightGridCell;
+	s_lg_origin[1] = floorf((cam.y - half_y) / kLightGridCell) * kLightGridCell;
+	s_lg_origin[2] = floorf((cam.z - half_xz) / kLightGridCell) * kLightGridCell;
+
+	std::array<float, kConstants> c = {};
+	u32* cu = reinterpret_cast<u32*>(c.data());
+	cu[0] = 0u;
+	cu[1] = s_lg_counts.uav.index;
+	cu[2] = s_lg_offsets.uav.index;
+	cu[3] = s_lg_group_sums.uav.index;
+	cu[4] = s_lg_indices.uav.index;
+	cu[5] = kLightGridMaxIndices;
+	cu[6] = s_gi_lights_srv.index;
+	cu[7] = slot * kLightsMax;
+	cu[8] = s_gi_lights_n;
+	c[12] = s_lg_origin[0];
+	c[13] = s_lg_origin[1];
+	c[14] = s_lg_origin[2];
+	c[15] = kLightGridCell;
+
+	ID3D12DescriptorHeap* heap = HW.pContext->ShaderVisibleHeap();
+	ID3D12RootSignature* root = s_root;
+	ID3D12PipelineState* pso_count = s_lg_count_pso;
+	ID3D12PipelineState* pso_scan = s_lg_scan_pso;
+	ID3D12PipelineState* pso_fill = s_lg_fill_pso;
+	const D3D12_GPU_VIRTUAL_ADDRESS tlas_va = s_scene.tlas->GetGPUVirtualAddress();
+	const D3D12_GPU_VIRTUAL_ADDRESS geom_va = s_scene.geom_base_buf->GetGPUVirtualAddress();
+	const D3D12_GPU_VIRTUAL_ADDRESS lights_va = s_gi_lights_buf->GetGPUVirtualAddress();
+	dx12::Resource* r_counts = s_lg_counts.buf;
+	dx12::Resource* r_offsets = s_lg_offsets.buf;
+	dx12::Resource* r_sums = s_lg_group_sums.buf;
+	dx12::Resource* r_indices = s_lg_indices.buf;
+	const u32 n_groups = (kLightGridCells + 255u) / 256u;
+
+	RCache.OnFrameEnd();
+	HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
+		r.Transition(r_counts, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		r.Transition(r_offsets, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		r.Transition(r_sums, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		r.Transition(r_indices, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		auto* l = r.List();
+		l->SetDescriptorHeaps(1, &heap);
+		l->SetComputeRootSignature(root);
+		l->SetComputeRootShaderResourceView(1, tlas_va);
+		l->SetComputeRootShaderResourceView(4, geom_va);
+		l->SetComputeRootConstantBufferView(5, lights_va);
+
+		D3D12_RESOURCE_BARRIER ub = {};
+		ub.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+		ub.UAV.pResource = nullptr;
+
+		std::array<float, kConstants> cp = c;
+		u32* cpu = reinterpret_cast<u32*>(cp.data());
+
+		l->SetPipelineState(pso_count);
+		l->SetComputeRoot32BitConstants(0, kConstants, cp.data(), 0);
+		l->Dispatch(n_groups, 1, 1);
+		l->ResourceBarrier(1, &ub);
+
+		l->SetPipelineState(pso_scan);
+		cpu[0] = 0u;
+		l->SetComputeRoot32BitConstants(0, kConstants, cp.data(), 0);
+		l->Dispatch(n_groups, 1, 1);
+		l->ResourceBarrier(1, &ub);
+
+		cpu[0] = 1u;
+		l->SetComputeRoot32BitConstants(0, kConstants, cp.data(), 0);
+		l->Dispatch(1, 1, 1);
+		l->ResourceBarrier(1, &ub);
+
+		cpu[0] = 2u;
+		l->SetComputeRoot32BitConstants(0, kConstants, cp.data(), 0);
+		l->Dispatch(n_groups, 1, 1);
+		l->ResourceBarrier(1, &ub);
+
+		l->SetPipelineState(pso_fill);
+		cpu[0] = 0u;
+		l->SetComputeRoot32BitConstants(0, kConstants, cp.data(), 0);
+		l->Dispatch(n_groups, 1, 1);
+
+		const D3D12_RESOURCE_STATES srv_st = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+		r.Transition(r_counts, srv_st);
+		r.Transition(r_offsets, srv_st);
+		r.Transition(r_indices, srv_st);
+	});
+	RCache.OnFrameEnd();
+	s_lg_built_frame = Device.dwFrame;
+}
+
+//---------------------------------------------------------------------------------------------------------------
+// RTX: ReSTIR DI direct local lighting (temporal -> spatial -> shade -> bilateral denoise -> accum add)
+
+namespace
+{
+	StructBuf s_res_tmp, s_res_ping, s_res_hist[2];
+	struct RestirTex
+	{
+		ID3DTexture2D* tex = nullptr;
+		StaticView uav = {};
+		StaticView srv = {};
+		ID3DShaderResourceView* d3d_srv = nullptr;
+		bool alloc = false;
+	};
+	RestirTex s_restir_diff_raw, s_restir_spec_raw, s_restir_diff_h[2], s_restir_spec_h[2], s_restir_z_h[2], s_restir_surf_h[2];
+	ref_texture s_restir_diff_ref, s_restir_spec_ref;
+	ID3DShaderResourceView* s_restir_out_diff_srv = nullptr;
+	ID3DShaderResourceView* s_restir_out_spec_srv = nullptr;
+	u32 s_restir_w = 0, s_restir_h = 0, s_restir_iter = 0, s_restir_last_frame = 0, s_restir_active_frame = u32(-1);
+	bool s_restir_reset = true, s_restir_prev_paused = false;
+	Fmatrix s_restir_prev_vp = Fidentity;
+	Fvector s_restir_prev_pos = { 0.f, 0.f, 0.f };
+	Fvector s_restir_prev_dir = { 0.f, 0.f, 1.f };
+	ID3D12PipelineState *s_restir_temp_pso = nullptr, *s_restir_spat_pso = nullptr, *s_restir_shade_pso = nullptr, *s_restir_denoise_pso = nullptr;
+	bool s_restir_temp_fail = false, s_restir_spat_fail = false, s_restir_shade_fail = false, s_restir_denoise_fail = false;
+	ID3D12QueryHeap* s_restir_qheap = nullptr;
+	ID3D12Resource* s_restir_qread = nullptr;
+	u64 s_restir_qfreq = 0;
+
+	ID3DVertexShader* s_ra_vs = nullptr;
+	ID3DPixelShader* s_ra_ps = nullptr;
+	ID3DRasterizerState* s_ra_rs = nullptr;
+	ID3DDepthStencilState* s_ra_ds = nullptr;
+	ID3DBlendState* s_ra_bs = nullptr;
+	bool s_ra_failed = false;
+
+	bool make_restir_tex(RestirTex& rt, u32 w, u32 h, DXGI_FORMAT fmt, bool need_d3d_srv)
+	{
+		if (!rt.alloc)
+		{
+			if (!alloc_view(rt.srv) || !alloc_view(rt.uav))
+				return false;
+			rt.alloc = true;
+		}
+		safe_release(rt.d3d_srv);
+		safe_release(rt.tex);
+		D3D11_TEXTURE2D_DESC d = {};
+		d.Width = w; d.Height = h; d.MipLevels = d.ArraySize = 1;
+		d.Format = fmt; d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT;
+		d.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
+		if (FAILED(HW.pDevice->CreateTexture2D(&d, nullptr, &rt.tex)) || !rt.tex)
+			return false;
+		if (need_d3d_srv && FAILED(HW.pDevice->CreateShaderResourceView(rt.tex, nullptr, &rt.d3d_srv)))
+			return false;
+		D3D12_SHADER_RESOURCE_VIEW_DESC sv = {};
+		sv.Format = fmt; sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+		sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		sv.Texture2D.MipLevels = 1;
+		HW.pDevice->Native()->CreateShaderResourceView(rt.tex->Native(), &sv, rt.srv.cpu);
+		D3D12_UNORDERED_ACCESS_VIEW_DESC uv = {};
+		uv.Format = fmt; uv.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+		HW.pDevice->Native()->CreateUnorderedAccessView(rt.tex->Native(), nullptr, &uv, rt.uav.cpu);
+		return true;
+	}
+
+	void free_restir_tex(RestirTex& rt)
+	{
+		safe_release(rt.d3d_srv);
+		safe_release(rt.tex);
+		if (rt.alloc && HW.pContext)
+		{
+			HW.pContext->FreeStaticDescriptor(rt.srv.cpu);
+			HW.pContext->FreeStaticDescriptor(rt.uav.cpu);
+		}
+		rt.alloc = false;
+		rt.srv = rt.uav = {};
+	}
+
+	void release_restir()
+	{
+		release_struct_buf(s_res_tmp);
+		release_struct_buf(s_res_ping);
+		release_struct_buf(s_res_hist[0]);
+		release_struct_buf(s_res_hist[1]);
+		free_restir_tex(s_restir_diff_raw);
+		free_restir_tex(s_restir_spec_raw);
+		for (int i = 0; i < 2; ++i)
+		{
+			free_restir_tex(s_restir_diff_h[i]);
+			free_restir_tex(s_restir_spec_h[i]);
+			free_restir_tex(s_restir_z_h[i]);
+			free_restir_tex(s_restir_surf_h[i]);
+		}
+		if (s_restir_diff_ref._get()) s_restir_diff_ref->surface_set(nullptr);
+		if (s_restir_spec_ref._get()) s_restir_spec_ref->surface_set(nullptr);
+		s_restir_diff_ref = nullptr;
+		s_restir_spec_ref = nullptr;
+		s_restir_out_diff_srv = s_restir_out_spec_srv = nullptr;
+		s_restir_w = s_restir_h = 0;
+		s_restir_active_frame = u32(-1);
+		s_restir_reset = true;
+		safe_release(s_restir_qheap);
+		safe_release(s_restir_qread);
+		s_restir_qfreq = 0;
+		s_restir_ms = 0.f;
+		safe_release(s_restir_temp_pso); safe_release(s_restir_spat_pso); safe_release(s_restir_shade_pso); safe_release(s_restir_denoise_pso);
+		s_restir_temp_fail = s_restir_spat_fail = s_restir_shade_fail = s_restir_denoise_fail = false;
+		safe_release(s_ra_vs); safe_release(s_ra_ps); safe_release(s_ra_rs); safe_release(s_ra_ds); safe_release(s_ra_bs);
+		s_ra_failed = false;
+	}
+
+	bool ensure_restir(u32 w, u32 h)
+	{
+		if (s_restir_w == w && s_restir_h == h && s_res_hist[0].buf && s_restir_diff_raw.tex)
+			return true;
+		if (s_restir_w != 0 && HW.pDevice)
+			HW.pDevice->WaitIdle();
+		release_struct_buf(s_res_tmp);
+		release_struct_buf(s_res_ping);
+		release_struct_buf(s_res_hist[0]);
+		release_struct_buf(s_res_hist[1]);
+		free_restir_tex(s_restir_diff_raw);
+		free_restir_tex(s_restir_spec_raw);
+		for (int i = 0; i < 2; ++i)
+		{
+			free_restir_tex(s_restir_diff_h[i]);
+			free_restir_tex(s_restir_spec_h[i]);
+			free_restir_tex(s_restir_z_h[i]);
+			free_restir_tex(s_restir_surf_h[i]);
+		}
+		const u32 n_pix = w * h;
+		if (!make_struct_buf(s_res_tmp, n_pix, 32u) || !make_struct_buf(s_res_ping, n_pix, 32u) ||
+		    !make_struct_buf(s_res_hist[0], n_pix, 32u) || !make_struct_buf(s_res_hist[1], n_pix, 32u) ||
+		    !make_restir_tex(s_restir_diff_raw, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, true) ||
+		    !make_restir_tex(s_restir_spec_raw, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, true) ||
+		    !make_restir_tex(s_restir_diff_h[0], w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, true) ||
+		    !make_restir_tex(s_restir_diff_h[1], w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, true) ||
+		    !make_restir_tex(s_restir_spec_h[0], w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, true) ||
+		    !make_restir_tex(s_restir_spec_h[1], w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, true) ||
+		    !make_restir_tex(s_restir_z_h[0], w, h, DXGI_FORMAT_R32_FLOAT, false) ||
+		    !make_restir_tex(s_restir_z_h[1], w, h, DXGI_FORMAT_R32_FLOAT, false) ||
+		    !make_restir_tex(s_restir_surf_h[0], w, h, DXGI_FORMAT_R32G32_UINT, false) ||
+		    !make_restir_tex(s_restir_surf_h[1], w, h, DXGI_FORMAT_R32G32_UINT, false))
+			return false;
+		if (!s_restir_diff_ref._get()) s_restir_diff_ref = DEV->_CreateTexture("$user$rtx_restir_diff");
+		if (!s_restir_spec_ref._get()) s_restir_spec_ref = DEV->_CreateTexture("$user$rtx_restir_spec");
+		if (!s_restir_qheap)
+		{
+			D3D12_QUERY_HEAP_DESC qd = { D3D12_QUERY_HEAP_TYPE_TIMESTAMP, Scene::kRing * 2u, 0 };
+			if (SUCCEEDED(HW.pDevice->Native()->CreateQueryHeap(&qd, IID_PPV_ARGS(&s_restir_qheap))))
+			{
+				s_restir_qread = create_buffer(u64(Scene::kRing) * 16u, D3D12_HEAP_TYPE_READBACK,
+				                               D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+				if (HW.pDevice->Queue())
+					HW.pDevice->Queue()->GetTimestampFrequency(&s_restir_qfreq);
+			}
+		}
+		s_restir_w = w; s_restir_h = h; s_restir_reset = true;
+		return true;
+	}
+
+	bool create_restir_apply()
+	{
+		if (s_ra_ps) return true;
+		if (s_ra_failed) return false;
+		static const char* kApplySrc =
+			"Texture2D<float4> src_diff : register(t0);\n"
+			"Texture2D<float4> src_spec : register(t1);\n"
+			"float4 vs(uint id : SV_VertexID) : SV_Position {\n"
+			"    float2 uv = float2((id << 1) & 2, id & 2);\n"
+			"    return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);\n"
+			"}\n"
+			"float4 ps(float4 pos : SV_Position) : SV_Target {\n"
+			"    int3 p = int3(pos.xy, 0);\n"
+			"    return float4(max(src_diff.Load(p).rgb, 0) + max(src_spec.Load(p).rgb, 0), 0);\n"
+			"}\n";
+		ID3DBlob *vs = nullptr, *ps = nullptr, *err = nullptr;
+		HRESULT hr = D3DCompile(kApplySrc, xr_strlen(kApplySrc), "rtx_restir_apply", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vs, &err);
+		if (SUCCEEDED(hr)) hr = D3DCompile(kApplySrc, xr_strlen(kApplySrc), "rtx_restir_apply", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &ps, &err);
+		if (SUCCEEDED(hr)) hr = HW.pDevice->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &s_ra_vs);
+		if (SUCCEEDED(hr)) hr = HW.pDevice->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &s_ra_ps);
+		if (SUCCEEDED(hr)) { D3D11_RASTERIZER_DESC rd = {}; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; hr = HW.pDevice->CreateRasterizerState(&rd, &s_ra_rs); }
+		if (SUCCEEDED(hr)) { D3D11_DEPTH_STENCIL_DESC dd = {}; hr = HW.pDevice->CreateDepthStencilState(&dd, &s_ra_ds); }
+		if (SUCCEEDED(hr))
+		{
+			D3D11_BLEND_DESC bl = {};
+			D3D11_RENDER_TARGET_BLEND_DESC& b = bl.RenderTarget[0];
+			b.BlendEnable = TRUE;
+			b.SrcBlend = D3D11_BLEND_ONE; b.DestBlend = D3D11_BLEND_ONE; b.BlendOp = D3D11_BLEND_OP_ADD;
+			b.SrcBlendAlpha = D3D11_BLEND_ZERO; b.DestBlendAlpha = D3D11_BLEND_ONE; b.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+			b.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+			hr = HW.pDevice->CreateBlendState(&bl, &s_ra_bs);
+		}
+		if (FAILED(hr))
+		{
+			Msg("! RTX: restir apply setup failed: %s", err ? (const char*)err->GetBufferPointer() : "");
+			s_ra_failed = true;
+		}
+		safe_release(vs); safe_release(ps); safe_release(err);
+		return !s_ra_failed;
+	}
+}
+
+bool restir_active()
+{
+	return s_restir_active_frame == Device.dwFrame;
+}
+
+bool light_covered_by_restir(light* L)
+{
+	if (!L || s_restir_active_frame != Device.dwFrame || s_restir_covered.empty())
+		return false;
+	const light* key = (L->flags.type == IRender_Light::OMNIPART && L->m_parent) ? L->m_parent : L;
+	return s_restir_covered.count(key) != 0u;
+}
+
+bool restir_di(CRenderTarget* t)
+{
+	s_restir_active_frame = u32(-1);
+	if (!t || !ps_rtx_enable || !ps_rtx_lights_grid || !ps_rtx_restir_di || Device.m_SecondViewport.IsSVPFrame() ||
+	    !s_scene.ready || !s_scene.tlas || s_lg_built_frame != Device.dwFrame || s_gi_lights_n == 0u || !check_device())
+		return false;
+	if (!create_pipeline(L"rt_restir_temporal.hlsl", s_restir_temp_pso, s_restir_temp_fail) ||
+	    !create_pipeline(L"rt_restir_spatial.hlsl", s_restir_spat_pso, s_restir_spat_fail) ||
+	    !create_pipeline(L"rt_restir_shade.hlsl", s_restir_shade_pso, s_restir_shade_fail))
+		return false;
+	const bool do_denoise = !rr_raw();
+	if (do_denoise && !create_pipeline(L"rt_restir_denoise.hlsl", s_restir_denoise_pso, s_restir_denoise_fail))
+		return false;
+
+	auto surf_ptr = [](CRT* rt) -> dx12::Resource* {
+		dx12::Resource* r = rt && rt->pTexture ? rt->pTexture->surface_get() : nullptr;
+		if (r) r->Release();
+		return r;
+	};
+	CRT* position = t->rt_Position._get();
+	CRT* color = t->rt_Color._get();
+	dx12::Resource* pos_res = surf_ptr(position);
+	dx12::Resource* col_res = surf_ptr(color);
+	dx12::Resource* mv_res = surf_ptr(t->rt_ssfx_motion_vectors._get());
+	if (!position || !pos_res || !col_res)
+		return false;
+	const u32 w = position->dwWidth, h = position->dwHeight;
+	if (!ensure_position_srv(pos_res) || !ensure_gbuf_color_srv(col_res) || !ensure_restir(w, h))
+		return false;
+	const bool has_mv = mv_res && RImplementation.o.ssfx_motionvectors && ensure_mv_srv(mv_res);
+
+	const u32 q_slot = s_restir_iter % Scene::kRing;
+	if (s_restir_iter >= Scene::kRing && s_restir_qread && s_restir_qfreq)
+	{
+		void* qp = nullptr;
+		const SIZE_T off = SIZE_T(q_slot) * 16u;
+		D3D12_RANGE qr = { off, off + 16u };
+		if (SUCCEEDED(s_restir_qread->Map(0, &qr, &qp)) && qp)
+		{
+			const u64* ts = reinterpret_cast<const u64*>(static_cast<const u8*>(qp) + off);
+			if (ts[1] > ts[0]) s_restir_ms = float(double(ts[1] - ts[0]) * 1000.0 / double(s_restir_qfreq));
+			D3D12_RANGE empty = { 0, 0 };
+			s_restir_qread->Unmap(0, &empty);
+		}
+	}
+
+	const u32 frame_idx = s_restir_iter++;
+	const u32 curr = frame_idx & 1u, prev = curr ^ 1u;
+	const bool paused = Device.Paused() != 0;
+	const bool unpaused = s_restir_prev_paused && !paused;
+	s_restir_prev_paused = paused;
+	const u32 max_gap = Device.m_SecondViewport.IsSVPActive() ? u32(_max(2, int(Device.m_SecondViewport.GetSVPFrameDelay()) + 1)) : 1u;
+	const bool reset = s_restir_reset || unpaused || Device.dwPrecacheFrame != 0 || s_restir_last_frame == 0 ||
+	                   (Device.dwFrame - s_restir_last_frame > max_gap) ||
+	                   Device.vCameraPosition.distance_to(s_restir_prev_pos) > 5.0f ||
+	                   Device.vCameraDirection.dotproduct(s_restir_prev_dir) < 0.7f;
+	const u32 cands = u32(clampr(ps_rtx_restir_candidates, 4, 32));
+	const u32 iters = u32(clampr(ps_rtx_restir_spatial, 0, 2));
+
+	std::array<float, kConstants> tmp = {}, c = {};
+	Fmatrix cur_vp;
+	common_constants(tmp.data(), w, h, frame_idx, &cur_vp);
+	memcpy(c.data(), &s_restir_prev_vp, sizeof(Fmatrix));
+	c[16] = Device.vCameraPosition.x; c[17] = Device.vCameraPosition.y; c[18] = Device.vCameraPosition.z;
+	u32* cu = reinterpret_cast<u32*>(c.data());
+	cu[19] = frame_idx; cu[20] = w; cu[21] = h;
+	cu[22] = s_gbuf_col_srv.index;
+	cu[23] = has_mv ? s_mv_srv.index : 0xFFFFFFFFu;
+
+	using namespace DirectX;
+	const XMMATRIX inv_vp = XMLoadFloat4x4(reinterpret_cast<const XMFLOAT4X4*>(tmp.data()));
+	const XMVECTOR cam = XMVectorSet(Device.vCameraPosition.x, Device.vCameraPosition.y, Device.vCameraPosition.z, 0.f);
+	const XMVECTOR cdir = XMVectorSet(Device.vCameraDirection.x, Device.vCameraDirection.y, Device.vCameraDirection.z, 0.f);
+	auto ray_z1 = [&](float ndc_x, float ndc_y) {
+		XMVECTOR p = XMVector4Transform(XMVectorSet(ndc_x, ndc_y, 1.f, 1.f), inv_vp);
+		p = XMVectorScale(p, 1.f / XMVectorGetW(p));
+		const XMVECTOR d = XMVector3Normalize(XMVectorSubtract(p, cam));
+		float cv = XMVectorGetX(XMVector3Dot(d, cdir));
+		if (fabsf(cv) < 1e-4f) cv = cv >= 0.f ? 1e-4f : -1e-4f;
+		return XMVectorScale(d, 1.f / cv);
+	};
+	const XMVECTOR tl = ray_z1(-1.f, 1.f);
+	const XMVECTOR dx = XMVectorSubtract(ray_z1(1.f, 1.f), tl);
+	const XMVECTOR dy = XMVectorSubtract(ray_z1(-1.f, -1.f), tl);
+	XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(c.data() + 24), tl);
+	XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(c.data() + 28), dx);
+	XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(c.data() + 32), dy);
+	cu[35] = reset ? 0xFFFFFFFFu : s_res_hist[prev].srv.index;
+	cu[36] = s_restir_diff_raw.uav.index;
+	cu[37] = s_restir_spec_raw.uav.index;
+	cu[38] = kMaskStatic | (ps_rtx_trees ? kMaskTrees : 0) | (ps_rtx_dyn ? kMaskDyn : 0);
+	c[39] = tmp[19];
+	cu[40] = (reset ? 1u : 0u) | (rr_raw() ? 2u : 0u) | (cands << 8u) | ((reset || s_restir_reset) ? (1u << 20u) : 0u) | (ps_rtx_restir_spatial_bias ? (1u << 21u) : 0u);
+	cu[46] = s_res_remap_view ? s_res_remap_srv.index : 0xFFFFFFFFu;
+	cu[47] = s_env_ring_slot * kLightsMax;
+
+	std::vector<Read> reads;
+	scene_reads(reads, false);
+	const D3D12_GPU_VIRTUAL_ADDRESS env_va = update_env_constants(reads, false);
+	if (!env_va) return false;
+	const D3D12_RESOURCE_STATES both_srv = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	reads.push_back({ pos_res, both_srv });
+	reads.push_back({ col_res, both_srv });
+	if (has_mv) reads.push_back({ mv_res, both_srv });
+
+	ID3D12DescriptorHeap* heap = HW.pContext->ShaderVisibleHeap();
+	ID3D12RootSignature* root = s_root;
+	ID3D12Resource* tlas = s_scene.tlas;
+	const D3D12_GPU_VIRTUAL_ADDRESS geom_va = s_scene.geom_base_buf ? s_scene.geom_base_buf->GetGPUVirtualAddress() : 0;
+	const D3D12_GPU_DESCRIPTOR_HANDLE pos_gpu = s_pos_gpu;
+	const D3D12_GPU_DESCRIPTOR_HANDLE uav_tbl = s_pos_gpu;
+	ID3D12PipelineState* pso_temp = s_restir_temp_pso;
+	ID3D12PipelineState* pso_spat = s_restir_spat_pso;
+	ID3D12PipelineState* pso_shade = s_restir_shade_pso;
+	ID3D12PipelineState* pso_denoise = s_restir_denoise_pso;
+
+	dx12::Resource* r_tmp = s_res_tmp.buf;
+	dx12::Resource* r_ping = s_res_ping.buf;
+	dx12::Resource* r_curr = s_res_hist[curr].buf;
+	dx12::Resource* r_prev = s_res_hist[prev].buf;
+	dx12::Resource* diff_raw = s_restir_diff_raw.tex;
+	dx12::Resource* spec_raw = s_restir_spec_raw.tex;
+	dx12::Resource* diff_c = s_restir_diff_h[curr].tex;
+	dx12::Resource* diff_p = s_restir_diff_h[prev].tex;
+	dx12::Resource* spec_c = s_restir_spec_h[curr].tex;
+	dx12::Resource* spec_p = s_restir_spec_h[prev].tex;
+	dx12::Resource* z_c = s_restir_z_h[curr].tex;
+	dx12::Resource* z_p = s_restir_z_h[prev].tex;
+	dx12::Resource* surf_c = s_restir_surf_h[curr].tex;
+	dx12::Resource* surf_p = s_restir_surf_h[prev].tex;
+	ID3D12QueryHeap* qh = s_restir_qheap;
+	ID3D12Resource* qr_buf = s_restir_qread;
+	const u32 gx = (w + 7u) / 8u, gy = (h + 7u) / 8u;
+
+	const u32 tmp_uav = s_res_tmp.uav.index, tmp_srv = s_res_tmp.srv.index;
+	const u32 ping_uav = s_res_ping.uav.index, ping_srv = s_res_ping.srv.index;
+	const u32 curr_uav = s_res_hist[curr].uav.index, curr_srv = s_res_hist[curr].srv.index;
+	const u32 diff_raw_srv = s_restir_diff_raw.srv.index, spec_raw_srv = s_restir_spec_raw.srv.index;
+	const u32 diff_p_srv = s_restir_diff_h[prev].srv.index, spec_p_srv = s_restir_spec_h[prev].srv.index, z_p_srv = s_restir_z_h[prev].srv.index;
+	const u32 diff_c_uav = s_restir_diff_h[curr].uav.index, spec_c_uav = s_restir_spec_h[curr].uav.index, z_c_uav = s_restir_z_h[curr].uav.index;
+	const u32 surf_c_uav = s_restir_surf_h[curr].uav.index, surf_c_srv = s_restir_surf_h[curr].srv.index, surf_p_srv = s_restir_surf_h[prev].srv.index;
+
+	RCache.OnFrameEnd();
+	HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
+		for (const Read& x : reads) r.Transition(x.res, x.state);
+		if (!reset)
+		{
+			r.Transition(r_prev, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+			r.Transition(surf_p, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		}
+		auto* l = r.List();
+		if (qh) l->EndQuery(qh, D3D12_QUERY_TYPE_TIMESTAMP, q_slot * 2u);
+		l->SetDescriptorHeaps(1, &heap);
+		l->SetComputeRootSignature(root);
+		l->SetComputeRootShaderResourceView(1, tlas->GetGPUVirtualAddress());
+		l->SetComputeRootDescriptorTable(2, uav_tbl);
+		l->SetComputeRootDescriptorTable(3, pos_gpu);
+		l->SetComputeRootShaderResourceView(4, geom_va);
+		l->SetComputeRootConstantBufferView(5, env_va);
+
+		std::array<float, kConstants> cp = c;
+		u32* cpu = reinterpret_cast<u32*>(cp.data());
+
+		// 1. Temporal (+ initial RIS candidates & RT bias-corrected temporal reuse)
+		dx12::Resource* temp_dst = (iters == 0u) ? r_curr : r_tmp;
+		const u32 temp_uav = (iters == 0u) ? curr_uav : tmp_uav;
+		const u32 temp_srv = (iters == 0u) ? curr_srv : tmp_srv;
+		r.Transition(temp_dst, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		r.Transition(surf_c, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		cpu[27] = temp_uav;
+		cpu[41] = surf_c_uav;
+		cpu[42] = reset ? 0xFFFFFFFFu : surf_p_srv;
+		l->SetPipelineState(pso_temp);
+		l->SetComputeRoot32BitConstants(0, kConstants, cp.data(), 0);
+		l->Dispatch(gx, gy, 1);
+		r.Transition(temp_dst, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		r.Transition(surf_c, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+		// 2. Spatial reuse (Pairwise MIS)
+		u32 cur_res_srv = temp_srv;
+		cpu[42] = surf_c_srv;
+		if (iters >= 1u)
+		{
+			dx12::Resource* sp0_dst = (iters == 1u) ? r_curr : r_ping;
+			const u32 sp0_uav = (iters == 1u) ? curr_uav : ping_uav;
+			const u32 sp0_srv = (iters == 1u) ? curr_srv : ping_srv;
+			r.Transition(sp0_dst, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			cpu[27] = sp0_uav; cpu[31] = cur_res_srv;
+			l->SetPipelineState(pso_spat);
+			l->SetComputeRoot32BitConstants(0, kConstants, cp.data(), 0);
+			l->Dispatch(gx, gy, 1);
+			r.Transition(sp0_dst, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+			cur_res_srv = sp0_srv;
+		}
+		if (iters >= 2u)
+		{
+			r.Transition(r_curr, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			cpu[27] = curr_uav; cpu[31] = cur_res_srv;
+			cpu[40] = (cpu[40] & ~(15u << 16u)) | (1u << 16u);
+			l->SetComputeRoot32BitConstants(0, kConstants, cp.data(), 0);
+			l->Dispatch(gx, gy, 1);
+			r.Transition(r_curr, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+			cur_res_srv = curr_srv;
+		}
+
+		// 3. Final shade (1 shadow ray + Atmospherics Lit_BRDF split)
+		r.Transition(diff_raw, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		r.Transition(spec_raw, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		cpu[31] = cur_res_srv;
+		l->SetPipelineState(pso_shade);
+		l->SetComputeRoot32BitConstants(0, kConstants, cp.data(), 0);
+		l->Dispatch(gx, gy, 1);
+
+		if (do_denoise)
+		{
+			r.Transition(diff_raw, both_srv);
+			r.Transition(spec_raw, both_srv);
+			if (!reset)
+			{
+				r.Transition(diff_p, both_srv);
+				r.Transition(spec_p, both_srv);
+				r.Transition(z_p, both_srv);
+			}
+			r.Transition(diff_c, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			r.Transition(spec_c, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			r.Transition(z_c, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			cpu[31] = surf_c_srv; cpu[35] = reset ? 0xFFFFFFFFu : surf_p_srv;
+			cpu[36] = diff_c_uav; cpu[37] = spec_c_uav;
+			cpu[41] = diff_raw_srv; cpu[42] = spec_raw_srv;
+			cpu[43] = diff_p_srv; cpu[44] = spec_p_srv; cpu[45] = z_p_srv; cpu[46] = z_c_uav;
+			l->SetPipelineState(pso_denoise);
+			l->SetComputeRoot32BitConstants(0, kConstants, cp.data(), 0);
+			l->Dispatch(gx, gy, 1);
+			r.Transition(diff_c, both_srv);
+			r.Transition(spec_c, both_srv);
+			r.Transition(z_c, both_srv);
+		}
+		else
+		{
+			r.Transition(diff_raw, both_srv);
+			r.Transition(spec_raw, both_srv);
+		}
+		if (qh && qr_buf)
+		{
+			l->EndQuery(qh, D3D12_QUERY_TYPE_TIMESTAMP, q_slot * 2u + 1u);
+			l->ResolveQueryData(qh, D3D12_QUERY_TYPE_TIMESTAMP, q_slot * 2u, 2u, qr_buf, q_slot * 16u);
+		}
+	});
+	RCache.OnFrameEnd();
+
+	const RestirTex& out_d = do_denoise ? s_restir_diff_h[curr] : s_restir_diff_raw;
+	const RestirTex& out_s = do_denoise ? s_restir_spec_h[curr] : s_restir_spec_raw;
+	if (s_restir_diff_ref._get()) s_restir_diff_ref->surface_set(out_d.tex);
+	if (s_restir_spec_ref._get()) s_restir_spec_ref->surface_set(out_s.tex);
+	s_restir_out_diff_srv = out_d.d3d_srv;
+	s_restir_out_spec_srv = out_s.d3d_srv;
+	s_restir_prev_vp = cur_vp;
+	s_restir_prev_pos = Device.vCameraPosition;
+	s_restir_prev_dir = Device.vCameraDirection;
+	s_restir_last_frame = Device.dwFrame;
+	s_restir_active_frame = Device.dwFrame;
+	s_restir_reset = false;
+	return true;
+}
+
+void restir_apply(CRenderTarget* t)
+{
+	if (!t || s_restir_active_frame != Device.dwFrame || !s_restir_out_diff_srv || !s_restir_out_spec_srv || !create_restir_apply())
+		return;
+	CRT* acc = t->rt_Accumulator._get();
+	if (!acc || !acc->pRT)
+		return;
+	RCache.OnFrameEnd();
+	ID3DDeviceContext* ctx = HW.pContext;
+	ctx->OMSetRenderTargets(1, &acc->pRT, nullptr);
+	D3D11_VIEWPORT vp = { 0.f, 0.f, float(s_restir_w), float(s_restir_h), 0.f, 1.f };
+	ctx->RSSetViewports(1, &vp);
+	ctx->IASetInputLayout(nullptr);
+	ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	ctx->VSSetShader(s_ra_vs, nullptr, 0);
+	ctx->GSSetShader(nullptr, nullptr, 0);
+	ctx->HSSetShader(nullptr, nullptr, 0);
+	ctx->DSSetShader(nullptr, nullptr, 0);
+	ctx->PSSetShader(s_ra_ps, nullptr, 0);
+	ID3DShaderResourceView* srvs[2] = { s_restir_out_diff_srv, s_restir_out_spec_srv };
+	ctx->PSSetShaderResources(0, 2, srvs);
+	ctx->RSSetState(s_ra_rs);
+	ctx->OMSetDepthStencilState(s_ra_ds, 0);
+	const float blend[4] = {};
+	ctx->OMSetBlendState(s_ra_bs, blend, 0xffffffff);
+	ctx->Draw(3, 0);
+	ID3DShaderResourceView* no_srvs[2] = {};
+	ctx->PSSetShaderResources(0, 2, no_srvs);
+	ID3DRenderTargetView* no_rtv = nullptr;
+	ctx->OMSetRenderTargets(1, &no_rtv, nullptr);
+	RCache.OnFrameEnd();
 }
 
 void sun_shadows(CRenderTarget* t)
@@ -6734,6 +8228,16 @@ bool sun_will_run()
 bool lights_will_run()
 {
 	return ps_rtx_enable != 0 && ps_rtx_lights != 0 && s_scene.ready && s_scene.tlas != nullptr && !Device.m_SecondViewport.IsSVPFrame();
+}
+
+bool ao_will_run()
+{
+	return ps_rtx_enable != 0 && ps_rtx_ao != 0 && s_scene.ready && s_scene.tlas != nullptr && !Device.m_SecondViewport.IsSVPFrame();
+}
+
+bool gi_will_run()
+{
+	return ps_rtx_enable != 0 && ps_rtx_gi != 0 && s_scene.ready && s_scene.tlas != nullptr && !Device.m_SecondViewport.IsSVPFrame();
 }
 
 bool refl_will_run()
@@ -8168,6 +9672,65 @@ namespace
 		s_fl_last_frame = 0;
 	}
 
+	// RTX: local light + flashlight radiance atlases (160x90x64 in 8x8 tiles) for alpha-blend particles and rain
+	ID3D12PipelineState* s_pl_pso = nullptr;
+	bool s_pl_failed = false;
+	ID3DTexture2D* s_part_lights_tex[2] = {};
+	StaticView s_part_lights_uav[2] = {};
+	ref_texture s_part_lights_ref[2];
+	bool s_part_lights_alloc = false;
+	bool s_part_lights_active = false;
+
+	void release_part_lights()
+	{
+		for (int i = 0; i < 2; ++i)
+		{
+			if (s_part_lights_ref[i]._get()) s_part_lights_ref[i]->surface_set(nullptr);
+			s_part_lights_ref[i] = nullptr;
+			safe_release(s_part_lights_tex[i]);
+			if (HW.pContext && s_part_lights_uav[i].cpu.ptr)
+				HW.pContext->FreeStaticDescriptor(s_part_lights_uav[i].cpu);
+			s_part_lights_uav[i] = {};
+		}
+		s_part_lights_alloc = false;
+		s_part_lights_active = false;
+	}
+
+	bool ensure_part_lights_resources()
+	{
+		if (s_part_lights_alloc && s_part_lights_tex[0] && s_part_lights_tex[1])
+			return true;
+		static const char* kNames[2] = { "$user$rtx_part_lights", "$user$rtx_rain_lights" };
+		for (int i = 0; i < 2; ++i)
+		{
+			if (!s_part_lights_uav[i].cpu.ptr && !alloc_view(s_part_lights_uav[i]))
+			{
+				release_part_lights();
+				return false;
+			}
+			D3D11_TEXTURE2D_DESC d = {};
+			d.Width = kVolX * kVolTiles;
+			d.Height = kVolY * kVolTiles;
+			d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+			d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+			d.Usage = D3D11_USAGE_DEFAULT;
+			d.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
+			if (FAILED(HW.pDevice->CreateTexture2D(&d, nullptr, &s_part_lights_tex[i])))
+			{
+				release_part_lights();
+				return false;
+			}
+			D3D12_UNORDERED_ACCESS_VIEW_DESC u = {};
+			u.Format = d.Format;
+			u.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+			HW.pDevice->Native()->CreateUnorderedAccessView(s_part_lights_tex[i]->Native(), nullptr, &u, s_part_lights_uav[i].cpu);
+			s_part_lights_ref[i] = DEV->_CreateTexture(kNames[i]);
+			s_part_lights_ref[i]->surface_set(s_part_lights_tex[i]);
+		}
+		s_part_lights_alloc = true;
+		return true;
+	}
+
 	bool ensure_fog_lights()
 	{
 		const DXGI_FORMAT history_format = (ps_rtx_fog_fixes & 4) ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -8211,7 +9774,7 @@ namespace
 		                   Device.dwPrecacheFrame || Device.vCameraPosition.distance_to(s_fl_prev_pos) > 5.f ||
 		                   s_fl_prev_fixes != ps_rtx_fog_fixes || s_fl_prev_g != ps_rtx_fog_phase_g;
 		u32 players = 0;
-		for (u32 i=0; s_gi_lights_ptr && i<s_gi_lights_n; ++i) players += s_gi_lights_ptr[s_env_ring_slot*kGILightsMax+i].player;
+		for (u32 i=0; s_gi_lights_ptr && i<s_gi_lights_n; ++i) players += s_gi_lights_ptr[s_env_ring_slot*kLightsMax+i].player;
 		const bool player_reset = s_fl_prev_torch != ps_rtx_fog_torch || players != s_fl_prev_players || Device.vCameraDirection.dotproduct(s_fl_prev_dir) < 0.999f ||
 		                          Device.vCameraPosition.distance_to(s_fl_prev_pos) > 0.15f;
 		const u32 curr = s_fl_idx & 1u, prev = curr ^ 1u;
@@ -8264,6 +9827,7 @@ namespace
 		release_fog_denoiser();
 		s_fog_nrd_used = false;
 		release_fog_lights();
+		release_part_lights();
 		if (s_fog_far_ref._get()) s_fog_far_ref->surface_set(nullptr);
 		s_fog_far_ref = nullptr;
 		safe_release(s_fog_far_tex);
@@ -8459,7 +10023,7 @@ void fog_volume(CRenderTarget* t)
 	}
 	c[32] = env.fog_color.x; c[33] = env.fog_color.y; c[34] = env.fog_color.z;
 	cu[35] = s_vol_srv[vis_idx].index;
-	c[36] = ps_rtx_fog_density; c[37] = 0.f; c[38] = 0.f; // RTX
+	c[36] = ps_rtx_fog_density; c[37] = _max(ps_rtx_fog_haze, 0.f); c[38] = 0.f; // RTX,: y extra haze 1/m
 	c[39] = ps_rtx_fog_sun;
 	cu[42] = s_fog_far_uav.index;
 	c[43] = ps_rtx_fog_tint;
@@ -8535,7 +10099,7 @@ void fog_volume(CRenderTarget* t)
 		u32 players = 0, volumes = 0;
 		for (u32 i = 0; s_gi_lights_ptr && i < s_gi_lights_n; ++i)
 		{
-			const auto& L = s_gi_lights_ptr[s_env_ring_slot * kGILightsMax + i];
+			const auto& L = s_gi_lights_ptr[s_env_ring_slot * kLightsMax + i];
 			players += L.player; volumes += L.haze > 0.f ? 1u : 0u;
 		}
 		Msg("* RTX (036): fog local lights %s, %u sources (%u player, %u volumetric)", locals ? "on" : "off", s_gi_lights_n, players, volumes);
@@ -8543,6 +10107,79 @@ void fog_volume(CRenderTarget* t)
 	}
 	s_fog_active = true;
 	s_haze_active = haze;
+}
+
+bool part_lights_active()
+{
+	return s_part_lights_active;
+}
+
+void part_lights(CRenderTarget* t)
+{
+	s_part_lights_active = false;
+	if (!t || !ps_rtx_enable || !ps_rtx_particles || !ps_rtx_particles_lights ||
+	    (!ps_rtx_particles_lit && !ps_rtx_rain_lit) || !s_scene.ready || s_gi_lights_n == 0)
+		return;
+	if (!create_pipeline(L"rt_part_lights.hlsl", s_pl_pso, s_pl_failed) || !ensure_part_lights_resources())
+		return;
+
+	std::vector<Read> reads;
+	u32 vis_srv_idx = 0xFFFFFFFFu;
+	if (ps_rtx_fog_lights && ps_rtx_fog && fog_active() && s_fl_last_frame == Device.dwFrame && (ps_rtx_fog_fixes & 2))
+	{
+		const u32 last_fl = (s_fl_idx ^ 1u) & 1u;
+		if (s_fl_tex[last_fl] && s_fl_srv[last_fl].cpu.ptr)
+		{
+			reads.push_back({ s_fl_tex[last_fl], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE });
+			vis_srv_idx = s_fl_srv[last_fl].index;
+		}
+	}
+
+	const D3D12_GPU_VIRTUAL_ADDRESS env_va = update_env_constants(reads, true);
+	if (!env_va)
+		return;
+
+	std::array<float, kConstants> c = {};
+	common_constants(c.data(), kVolX, kVolY, Device.dwFrame);
+	u32* cu = reinterpret_cast<u32*>(c.data());
+	cu[27] = s_part_lights_uav[1].index;
+	cu[28] = vis_srv_idx;
+	c[29] = ps_rtx_fog_phase_g;
+	c[30] = _max(ps_rtx_fog_torch, 0.f);
+
+	dx12::Resource* out0 = s_part_lights_tex[0];
+	dx12::Resource* out1 = s_part_lights_tex[1];
+	ID3D12PipelineState* pso = s_pl_pso;
+	ID3D12RootSignature* root = s_root;
+	ID3D12Resource* tlas = s_scene.tlas;
+	ID3D12DescriptorHeap* heap = HW.pContext->ShaderVisibleHeap();
+	const D3D12_GPU_VIRTUAL_ADDRESS geom_va = s_scene.geom_base_buf ? s_scene.geom_base_buf->GetGPUVirtualAddress() : 0;
+	auto uav = heap->GetGPUDescriptorHandleForHeapStart();
+	uav.ptr += u64(s_part_lights_uav[0].index) * HW.pDevice->Native()->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+
+	RCache.OnFrameEnd();
+	HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
+		for (const Read& x : reads)
+			r.Transition(x.res, x.state);
+		r.Transition(out0, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		r.Transition(out1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		ID3D12GraphicsCommandList* l = r.List();
+		l->SetDescriptorHeaps(1, &heap);
+		l->SetComputeRootSignature(root);
+		l->SetPipelineState(pso);
+		l->SetComputeRoot32BitConstants(0, kConstants, c.data(), 0);
+		if (tlas)
+			l->SetComputeRootShaderResourceView(1, tlas->GetGPUVirtualAddress());
+		l->SetComputeRootDescriptorTable(2, uav);
+		if (geom_va)
+			l->SetComputeRootShaderResourceView(4, geom_va);
+		l->SetComputeRootConstantBufferView(5, env_va);
+		l->Dispatch((kVolX + 7) / 8, (kVolY + 7) / 8, kVolZ);
+		r.Transition(out0, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		r.Transition(out1, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+	});
+	RCache.OnFrameEnd();
+	s_part_lights_active = true;
 }
 
 // RTX: the fog colour lookup shared by screenspace_fog.h and the shaders that blend fog themselves (guarded, so a
@@ -8807,10 +10444,36 @@ namespace
 		bool alloc = false;
 	};
 	GipTex s_gip_raw, s_gip_hist[2], s_gip_z[2], s_gip_out;
+	// RTX: indirect RT light for HUD hands/weapon from DDGI + SHaRC
+	ID3D12PipelineState* s_hgi_pso = nullptr;
+	bool s_hgi_failed = false;
+	GipTex s_hud_gi_hist[2], s_hud_gi_out;
+	ref_texture s_hud_gi_tex;
+	u32 s_hud_gi_w = 0, s_hud_gi_h = 0, s_hud_gi_frame = 0, s_hud_gi_last_frame = 0;
+	bool s_hud_gi_reset = true, s_hud_gi_active = false;
+	// RTX: 1x1 RT open-sky irradiance reference for honest flora contrast + 1/4-res RT rain exposure
+	ID3D12PipelineState* s_sky_up_pso = nullptr;
+	bool s_sky_up_failed = false;
+	GipTex s_sky_up_out;
+	ref_texture s_sky_up_tex;
+	bool s_sky_up_ready = false;
+	ID3D12PipelineState* s_rain_pso = nullptr;
+	bool s_rain_failed = false;
+	GipTex s_rain_hist[2], s_rain_out;
+	ref_texture s_rain_tex;
+	u32 s_rain_w = 0, s_rain_h = 0, s_rain_frame = 0, s_rain_last_frame = 0;
+	bool s_rain_reset = true, s_rain_active = false;
 	// RTX: shared primary hits (rt_primary_hits.hlsl), render resolution
 	ID3D12PipelineState* s_ph_pso = nullptr;
 	bool s_ph_failed = false;
 	GipTex s_ph_tex;
+	GipTex s_mat_screen, s_mat_low, s_mat_debug;
+	StaticView s_mat_color_view = {};
+	ID3D12Resource* s_mat_color_native = nullptr;
+	ref_texture s_mat_texture, s_mat_primary_texture;
+	ID3D12PipelineState* s_mat_pso = nullptr;
+	bool s_mat_failed = false;
+	u32 s_mat_w = 0, s_mat_h = 0;
 	u32 s_ph_w = 0, s_ph_h = 0;
 	// RTX: DLSS Ray Reconstruction guide buffers (rt_rr_guides.hlsl), render resolution
 	ID3D12PipelineState* s_rrg_pso = nullptr;
@@ -9539,8 +11202,42 @@ namespace
 		s_gip_tex = nullptr;
 		gip_release_tex(s_gip_raw);
 		gip_release_tex(s_gip_out);
+		if (s_hud_gi_tex._get())
+			s_hud_gi_tex->surface_set(nullptr);
+		s_hud_gi_tex = nullptr;
+		gip_release_tex(s_hud_gi_out);
+		for (int i = 0; i < 2; ++i)
+			gip_release_tex(s_hud_gi_hist[i]);
+		s_hud_gi_w = s_hud_gi_h = 0;
+		s_hud_gi_reset = true;
+		s_hud_gi_active = false;
+		if (s_sky_up_tex._get())
+			s_sky_up_tex->surface_set(nullptr);
+		s_sky_up_tex = nullptr;
+		gip_release_tex(s_sky_up_out);
+		s_sky_up_ready = false;
+		if (s_rain_tex._get())
+			s_rain_tex->surface_set(nullptr);
+		s_rain_tex = nullptr;
+		gip_release_tex(s_rain_out);
+		for (int i = 0; i < 2; ++i)
+			gip_release_tex(s_rain_hist[i]);
+		s_rain_w = s_rain_h = 0;
+		s_rain_reset = true;
+		s_rain_active = false;
 		gip_release_tex(s_rr_diff); gip_release_tex(s_rr_spec); gip_release_tex(s_rr_nrm);
+		// RTX: drop the references too: a ref_texture left to the static destructors outlives the resource
+		// manager and crashed the game on exit (CTexture::~CTexture)
+		if (s_mat_primary_texture._get()) s_mat_primary_texture->surface_set(nullptr);
+		s_mat_primary_texture = nullptr;
 		gip_release_tex(s_ph_tex);
+		if (s_mat_texture._get()) s_mat_texture->surface_set(nullptr);
+		s_mat_texture = nullptr;
+		gip_release_tex(s_mat_screen); gip_release_tex(s_mat_low); gip_release_tex(s_mat_debug);
+		s_mat_w = s_mat_h = s_mat_screen_frame = 0;
+		s_mat_screen_srv = s_mat_debug_srv = 0xFFFFFFFFu;
+		if (s_mat_color_view.cpu.ptr && HW.pContext) HW.pContext->FreeStaticDescriptor(s_mat_color_view.cpu);
+		s_mat_color_view = {}; s_mat_color_native = nullptr;
 		s_ph_w = s_ph_h = 0;
 		s_ph_frame = 0;
 		s_rr_w = s_rr_h = 0;
@@ -9984,6 +11681,256 @@ bool gip(CRenderTarget* t)
 	return true;
 }
 
+bool hud_gi_active()
+{
+	return s_hud_gi_active && ps_rtx_gi_hud != 0 && s_hud_gi_last_frame == Device.dwFrame;
+}
+
+bool hud_gi(CRenderTarget* t)
+{
+	s_hud_gi_active = false;
+	if (!t || Device.m_SecondViewport.IsSVPFrame())
+		return false;
+	if (!ps_rtx_enable || !ps_rtx_gi || !ps_rtx_gi_hud || !s_scene.ready || !s_scene.tlas)
+	{
+		s_hud_gi_reset = true;
+		return false;
+	}
+	const bool ddgi_ok = ps_rtx_gi_probes != 0 && s_gi_irr && s_gi_dist && s_gi_state;
+	const bool sharc_ok = ps_rtx_gi_pixel != 0 && s_sharc_alloc && s_sharc_buf[0] && s_sharc_buf[1] && s_sharc_buf[2];
+	if (!ddgi_ok && !sharc_ok)
+		return false;
+	if (!check_device() || !create_pipeline(L"rt_hud_gi.hlsl", s_hgi_pso, s_hgi_failed))
+		return false;
+
+	auto surf_ptr = [](CRT* rt) -> dx12::Resource* {
+		dx12::Resource* r = rt && rt->pTexture ? rt->pTexture->surface_get() : nullptr;
+		if (r) r->Release();
+		return r;
+	};
+	CRT* position = t->rt_Position._get();
+	dx12::Resource* pos_res = surf_ptr(position);
+	dx12::Resource* mv_res = surf_ptr(t->rt_ssfx_motion_vectors._get());
+	if (!position || !pos_res || !ensure_position_srv(pos_res))
+		return false;
+	const u32 w = position->dwWidth, h = position->dwHeight;
+	if (!s_hud_gi_out.tex || s_hud_gi_w != w || s_hud_gi_h != h)
+	{
+		if (s_hud_gi_out.tex)
+			HW.pDevice->WaitIdle();
+		if (s_hud_gi_tex._get())
+			s_hud_gi_tex->surface_set(nullptr);
+		s_hud_gi_tex = nullptr;
+		if (!gip_make(s_hud_gi_out, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT) ||
+		    !gip_make(s_hud_gi_hist[0], w, h, DXGI_FORMAT_R16G16B16A16_FLOAT) ||
+		    !gip_make(s_hud_gi_hist[1], w, h, DXGI_FORMAT_R16G16B16A16_FLOAT))
+			return false;
+		s_hud_gi_tex = DEV->_CreateTexture("$user$rtx_hud_gi");
+		s_hud_gi_tex->surface_set(s_hud_gi_out.tex);
+		s_hud_gi_w = w; s_hud_gi_h = h;
+		s_hud_gi_reset = true;
+	}
+	const bool has_mv = mv_res && RImplementation.o.ssfx_motionvectors && ensure_mv_srv(mv_res);
+	const u32 frame_idx = s_hud_gi_frame++;
+	const u32 curr_idx = frame_idx & 1u, prev_idx = curr_idx ^ 1u;
+	const bool reset = s_hud_gi_reset || Device.dwPrecacheFrame != 0 || s_hud_gi_last_frame == 0 ||
+	                   (Device.dwFrame - s_hud_gi_last_frame > 3);
+
+	std::array<float, kConstants> c = {};
+	common_constants(c.data(), w, h, frame_idx);
+	u32* cu = reinterpret_cast<u32*>(c.data());
+	cu[20] = w; cu[21] = h; cu[22] = frame_idx;
+	cu[23] = sharc_ok ? 1u : 0u;
+	cu[27] = w; cu[28] = h;
+	cu[29] = has_mv ? 1u : 0u;
+	cu[30] = s_hud_gi_hist[curr_idx].uav.index;
+	cu[31] = sharc_ok ? s_sharc_uav[0].index : 0u;
+	cu[32] = sharc_ok ? s_sharc_uav[1].index : 0u;
+	cu[33] = sharc_ok ? s_sharc_uav[2].index : 0u;
+	cu[34] = sharc_ok ? s_sharc_cap : 0u;
+	c[35] = _max(ps_rtx_sharc_scale, 1.f);
+	c[36] = hud_clip_scale_x();
+	cu[37] = has_mv ? s_mv_srv.index : 0u;
+	c[38] = hud_clip_scale_y();
+	c[39] = reset ? 1.f : 0.f;
+	cu[45] = s_hud_gi_hist[prev_idx].srv.index;
+	cu[46] = s_hud_gi_out.uav.index;
+	cu[47] = ddgi_ok ? 1u : 0u;
+
+	std::vector<Read> reads;
+	const D3D12_RESOURCE_STATES srv_state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+	const D3D12_RESOURCE_STATES both_srv = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	const D3D12_GPU_VIRTUAL_ADDRESS env_va = update_env_constants(reads, false);
+	if (!env_va)
+		return false;
+	reads.push_back({ pos_res, both_srv });
+	if (has_mv)
+		reads.push_back({ mv_res, both_srv });
+	reads.push_back({ s_hud_gi_hist[prev_idx].tex, srv_state });
+
+	dx12::Resource* hist_cur = s_hud_gi_hist[curr_idx].tex;
+	dx12::Resource* out_res = s_hud_gi_out.tex;
+	ID3D12PipelineState* pso = s_hgi_pso;
+	ID3D12RootSignature* root = s_root;
+	ID3D12Resource* tlas = s_scene.tlas;
+	ID3D12DescriptorHeap* heap = HW.pContext->ShaderVisibleHeap();
+	const D3D12_GPU_VIRTUAL_ADDRESS geom_va = s_scene.geom_base_buf ? s_scene.geom_base_buf->GetGPUVirtualAddress() : 0;
+	const D3D12_GPU_DESCRIPTOR_HANDLE pos_gpu = s_pos_gpu;
+	const D3D12_GPU_DESCRIPTOR_HANDLE tbl_uav = s_hud_gi_out.uav_tbl_gpu;
+
+	RCache.OnFrameEnd();
+	HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
+		for (const Read& x : reads)
+			r.Transition(x.res, x.state);
+		r.Transition(hist_cur, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		r.Transition(out_res, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		ID3D12GraphicsCommandList* l = r.List();
+		l->SetDescriptorHeaps(1, &heap);
+		l->SetComputeRootSignature(root);
+		l->SetPipelineState(pso);
+		l->SetComputeRoot32BitConstants(0, kConstants, c.data(), 0);
+		l->SetComputeRootShaderResourceView(1, tlas->GetGPUVirtualAddress());
+		l->SetComputeRootDescriptorTable(2, tbl_uav);
+		l->SetComputeRootDescriptorTable(3, pos_gpu);
+		l->SetComputeRootShaderResourceView(4, geom_va);
+		l->SetComputeRootConstantBufferView(5, env_va);
+		l->Dispatch((w + 7u) / 8u, (h + 7u) / 8u, 1);
+		r.Transition(out_res, both_srv);
+	});
+	RCache.OnFrameEnd();
+
+	s_hud_gi_last_frame = Device.dwFrame;
+	s_hud_gi_reset = false;
+	s_hud_gi_active = true;
+	return true;
+}
+
+bool rain_active()
+{
+	return s_rain_active && ps_rtx_enable != 0 && ps_rtx_rain != 0 && s_rain_last_frame == Device.dwFrame;
+}
+
+bool rain_exposure(CRenderTarget* t)
+{
+	s_rain_active = false;
+	if (!t || Device.m_SecondViewport.IsSVPFrame())
+		return false;
+	if (!ps_rtx_enable || !ps_rtx_rain || !s_scene.ready || !s_scene.tlas)
+	{
+		s_rain_reset = true;
+		return false;
+	}
+	if (!check_device() || !create_pipeline(L"rt_rain.hlsl", s_rain_pso, s_rain_failed))
+		return false;
+
+	auto surf_ptr = [](CRT* rt) -> dx12::Resource* {
+		dx12::Resource* r = rt && rt->pTexture ? rt->pTexture->surface_get() : nullptr;
+		if (r) r->Release();
+		return r;
+	};
+	CRT* position = t->rt_Position._get();
+	dx12::Resource* pos_res = surf_ptr(position);
+	dx12::Resource* mv_res = surf_ptr(t->rt_ssfx_motion_vectors._get());
+	if (!position || !pos_res || !ensure_position_srv(pos_res))
+		return false;
+	const u32 fw = position->dwWidth, fh = position->dwHeight;
+	const u32 rw = _max(1u, (fw + 1u) / 2u), rh = _max(1u, (fh + 1u) / 2u);
+	if (!s_rain_out.tex || s_rain_w != rw || s_rain_h != rh)
+	{
+		if (s_rain_out.tex)
+			HW.pDevice->WaitIdle();
+		if (s_rain_tex._get())
+			s_rain_tex->surface_set(nullptr);
+		s_rain_tex = nullptr;
+		if (!gip_make(s_rain_out, rw, rh, DXGI_FORMAT_R16G16_FLOAT) ||
+		    !gip_make(s_rain_hist[0], rw, rh, DXGI_FORMAT_R16G16_FLOAT) ||
+		    !gip_make(s_rain_hist[1], rw, rh, DXGI_FORMAT_R16G16_FLOAT))
+			return false;
+		s_rain_tex = DEV->_CreateTexture("$user$rtx_rain");
+		s_rain_tex->surface_set(s_rain_out.tex);
+		s_rain_w = rw; s_rain_h = rh;
+		s_rain_reset = true;
+	}
+	const bool has_mv = mv_res && RImplementation.o.ssfx_motionvectors && ensure_mv_srv(mv_res);
+	const u32 frame_idx = s_rain_frame++;
+	const u32 curr_idx = frame_idx & 1u, prev_idx = curr_idx ^ 1u;
+	const bool reset = s_rain_reset || Device.dwPrecacheFrame != 0 || s_rain_last_frame == 0 ||
+	                   (Device.dwFrame - s_rain_last_frame > 3);
+
+	float wind_x = 0.f, wind_z = 0.f;
+	if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+	{
+		const CEnvDescriptorMixer& env = *g_pGamePersistent->Environment().CurrentEnv;
+		const float tilt = clampr(env.wind_velocity * 0.015f, 0.f, 0.30f);
+		wind_x = -sinf(env.wind_direction) * tilt;
+		wind_z = -cosf(env.wind_direction) * tilt;
+	}
+
+	std::array<float, kConstants> c = {};
+	common_constants(c.data(), fw, fh, frame_idx);
+	u32* cu = reinterpret_cast<u32*>(c.data());
+	cu[20] = rw; cu[21] = rh; cu[22] = frame_idx;
+	cu[23] = kMaskStatic | (ps_rtx_trees ? kMaskTrees : 0u) | (ps_rtx_dyn ? kMaskDyn : 0u);
+	cu[27] = fw; cu[28] = fh;
+	cu[29] = has_mv ? 1u : 0u;
+	cu[30] = s_rain_hist[curr_idx].uav.index;
+	c[35] = clampr(Device.fTimeDelta, 0.001f, 0.2f);
+	c[36] = wind_x;
+	cu[37] = has_mv ? s_mv_srv.index : 0u;
+	c[38] = wind_z;
+	c[39] = reset ? 1.f : 0.f;
+	cu[45] = s_rain_hist[prev_idx].srv.index;
+	cu[46] = s_rain_out.uav.index;
+
+	std::vector<Read> reads;
+	scene_reads(reads, true);
+	const D3D12_RESOURCE_STATES srv_state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+	const D3D12_RESOURCE_STATES both_srv = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	const D3D12_GPU_VIRTUAL_ADDRESS env_va = update_env_constants(reads, true);
+	if (!env_va)
+		return false;
+	reads.push_back({ pos_res, both_srv });
+	if (has_mv)
+		reads.push_back({ mv_res, both_srv });
+	reads.push_back({ s_rain_hist[prev_idx].tex, srv_state });
+
+	dx12::Resource* hist_cur = s_rain_hist[curr_idx].tex;
+	dx12::Resource* out_res = s_rain_out.tex;
+	ID3D12PipelineState* pso = s_rain_pso;
+	ID3D12RootSignature* root = s_root;
+	ID3D12Resource* tlas = s_scene.tlas;
+	ID3D12DescriptorHeap* heap = HW.pContext->ShaderVisibleHeap();
+	const D3D12_GPU_VIRTUAL_ADDRESS geom_va = s_scene.geom_base_buf ? s_scene.geom_base_buf->GetGPUVirtualAddress() : 0;
+	const D3D12_GPU_DESCRIPTOR_HANDLE pos_gpu = s_pos_gpu;
+	const D3D12_GPU_DESCRIPTOR_HANDLE tbl_uav = s_rain_out.uav_tbl_gpu;
+
+	RCache.OnFrameEnd();
+	HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
+		for (const Read& x : reads)
+			r.Transition(x.res, x.state);
+		r.Transition(hist_cur, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		r.Transition(out_res, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		ID3D12GraphicsCommandList* l = r.List();
+		l->SetDescriptorHeaps(1, &heap);
+		l->SetComputeRootSignature(root);
+		l->SetPipelineState(pso);
+		l->SetComputeRoot32BitConstants(0, kConstants, c.data(), 0);
+		l->SetComputeRootShaderResourceView(1, tlas->GetGPUVirtualAddress());
+		l->SetComputeRootDescriptorTable(2, tbl_uav);
+		l->SetComputeRootDescriptorTable(3, pos_gpu);
+		l->SetComputeRootShaderResourceView(4, geom_va);
+		l->SetComputeRootConstantBufferView(5, env_va);
+		l->Dispatch((rw + 7u) / 8u, (rh + 7u) / 8u, 1);
+		r.Transition(out_res, both_srv);
+	});
+	RCache.OnFrameEnd();
+
+	s_rain_last_frame = Device.dwFrame;
+	s_rain_reset = false;
+	s_rain_active = true;
+	return true;
+}
+
 
 bool rr_guides(CRenderTarget* t)
 {
@@ -10079,11 +12026,411 @@ bool rr_guides(CRenderTarget* t)
 }
 
 
+// RTX: the material editor and the player's marks. The shared primary pass writes the surface under the
+// crosshair (world or HUD) to a 1x1 target, copied every frame it is wanted into a ring of readback buffers; the CPU
+// reads a slot a few frames later. Picking (F8): that surface is the selection and gets an outline (debug view 18 over
+// the frame); confirming fixes it and the outline goes; the sliders write a live adjustment of its base texture (GPU
+// rows, at once); saving keeps it in logs/rt_materials_user.ltx and appends a report line. rt_mat_mark marks at once.
+namespace
+{
+	GipTex s_mark_tex;
+	const u32 kPickRing = 8;
+	ID3D12Resource* s_pick_rb[kPickRing] = {};
+	u32 s_pick_written[kPickRing] = {};
+	int s_mark_state = 0; // 0 idle, 1 requested, 2 copied at s_mark_frame
+	u32 s_mark_frame = 0, s_mark_shot = 0;
+	string256 s_mark_result = "";
+	// editor: 0 off, 1 picking (outline follows the crosshair), 2 editing, 3 weapon tab (outline on the chosen part)
+	int s_edit_state = 0;
+	int s_edit_saved_debug = 0;
+	u32 s_sel_tex = 0xFFFFFFFFu;
+	u32 s_pick_last[4] = { 0xFFFFFFFFu, 0, 0, 0 };
+	// RTX: a click in the editor picks the surface under the mouse (world or a weapon part): 0 idle, 1 requested,
+	// 2 copied at s_click_frame; the pixel rides in the primary pass constants (0xFFFFFFFF: the crosshair)
+	int s_click_state = 0;
+	u32 s_click_frame = 0, s_pick_xy = 0xFFFFFFFFu;
+	string512 s_click_result = "none";
+	// RTX: the player's note on the problem (category and free text), written into the report lines
+	xr_string s_note_cat, s_note_text;
+	xr_string s_edit_name;
+	u32 s_edit_kind = 0, s_edit_flags = 0, s_edit_metal = 0, s_edit_tex = 0xFFFFFFFFu;
+	MatTweak s_edit_backup;
+	bool s_edit_had = false;
+	xr_vector<xr_string> s_hud_names;
+	xr_vector<u32> s_hud_idx, s_hud_flags;
+	// RTX: the editor's gloss histogram of the selected texture (16 bins over its visible pixels), read back like picks
+	GipTex s_hist_tex;
+	ID3D12Resource* s_hist_rb[8] = {};
+	u32 s_hist_written[8] = {};
+	u32 s_hist[16] = {};
+	// RTX: the editor's 2D view of the selected texture, $user$rtx_mat_preview (512x512), -1: off
+	int s_preview_mode = -1;
+	GipTex s_preview;
+	ref_texture s_preview_texture;
+	ID3D12PipelineState* s_preview_pso = nullptr;
+	bool s_preview_failed = false;
+}
+
+void mat_mark_result(LPCSTR text)
+{
+	xr_strcpy(s_mark_result, text);
+	Msg("* RTX: %s", text);
+}
+
+static bool mat_model_on() { return ps_rtx_enable && ps_rtx_mat_classes && ps_rtx_mat_detail > 0.f && ps_rtx_mat_raster; }
+
+void mat_mark()
+{
+	if (!ps_rtx_enable || !g_pGameLevel || !s_scene.ready) { mat_mark_result("mark: no ray traced level"); return; }
+	if (!mat_model_on()) { mat_mark_result("mark: the surface material model is off"); return; }
+	if (s_mark_state != 0) return;
+	s_mark_state = 1;
+	s_mark_shot = Device.dwFrame;
+	xr_strcpy(s_mark_result, "mark: pending");
+	RImplementation.Screenshot(IRender_interface::SM_NORMAL, nullptr); // the look being reported, before the mark applies
+}
+
+LPCSTR mat_mark_last() { return s_mark_result; }
+
+static xr_string tex_name_of(u32 tex)
+{
+	for (const auto& t : s_scene.textures)
+		if (t.view.index == tex && t.tex._get()) return mat_name(*t.tex->cName);
+	return "";
+}
+
+static void mat_report_line(LPCSTR action, const xr_string& name, u32 kind, u32 flags, u32 metal, const MatTweak* tw)
+{
+	const u32 cls = (flags >> kGeomClassShift) & 255u, recipe = (flags >> kGeomRecipeShift) & 15u;
+	xr_string object = kind == 2 ? "HUD (hands/weapon)" : "level geometry";
+	collide::rq_result rq;
+	if (kind == 1 && g_pGameLevel->ObjectSpace.RayPick(Device.vCameraPosition, Device.vCameraDirection, 300.f, collide::rqtObject, rq,
+		g_pGameLevel->CurrentViewEntity()) && rq.O)
+		object = xr_string(*rq.O->cName()) + " / " + (rq.O->cNameVisual().size() ? *rq.O->cNameVisual() : "?");
+	string_path path; metal_report_path(path);
+	IReader* old = FS.r_open(path);
+	xr_vector<u8> keep;
+	if (old) { keep.assign((u8*)old->pointer(), (u8*)old->pointer() + old->length()); FS.r_close(old); }
+	IWriter* w = FS.w_open(path);
+	if (!w) return;
+	if (!keep.empty()) w->w(keep.data(), u32(keep.size()));
+	string64 stamp; timestamp(stamp);
+	const auto* env = g_pGamePersistent ? g_pGamePersistent->Environment().CurrentEnv : nullptr;
+	string512 tweak = "";
+	if (tw) { string512 v; tweak_format(*tw, v, sizeof(v)); xr_sprintf(tweak, "\ttweak2=%s", v); }
+	string1024 note = "";
+	if (!s_note_cat.empty() || !s_note_text.empty())
+		xr_sprintf(note, "\tcategory=%s\tcomment=%s", s_note_cat.empty() ? "other" : s_note_cat.c_str(), s_note_text.c_str());
+	w->w_printf("%s\t%s\ttexture=%s\tobject=%s\tclass=%s\trecipe=%s\tmetal=%.2f\tlevel=%s\tpos=%.2f,%.2f,%.2f\tdir=%.3f,%.3f,%.3f\tweather=%s\train=%.2f\tscreenshot_frame=%u%s%s\r\n",
+		stamp, action, name.c_str(), object.c_str(), cls < 12 ? kMatNames[cls] : "?",
+		recipe < s_metal_names.size() ? s_metal_names[recipe].c_str() : "?", (metal & 0x100u) ? float(metal & 255u) / 255.f : -1.f,
+		*g_pGameLevel->name(), Device.vCameraPosition.x, Device.vCameraPosition.y, Device.vCameraPosition.z,
+		Device.vCameraDirection.x, Device.vCameraDirection.y, Device.vCameraDirection.z,
+		g_pGamePersistent ? *g_pGamePersistent->Environment().GetWeather() : "?", env ? env->rain_density : 0.f, s_mark_shot, tweak, note);
+	FS.w_close(w);
+}
+
+static void mat_mark_process(const u32 v[4])
+{
+	const u32 tex = v[0], flags = v[1], metal = v[2], kind = v[3];
+	if (kind == 0 || tex == 0xFFFFFFFFu) { mat_mark_result("mark: nothing under the crosshair"); return; }
+	const xr_string name = tex_name_of(tex);
+	if (name.empty()) { mat_mark_result("mark: the surface has no known base texture"); return; }
+	MatTweak& t = s_tweaks[name];
+	const bool undo = t.off;
+	t.off = !undo;
+	string512 text;
+	if (undo) xr_sprintf(text, "mark removed: %s", name.c_str());
+	else xr_sprintf(text, "marked: %s, metal off", name.c_str());
+	if (t.empty()) s_tweaks.erase(name);
+	metal_user_save();
+	s_sharc_clear = true; s_gip_reset = true; s_refl_hist_reset = true;
+	mat_report_line(undo ? "unmark" : "mark", name, kind, flags, metal, nullptr);
+	mat_mark_result(text);
+	xrLogger::FlushLog();
+}
+
+// the editor's outline is debug view 18, drawn over the frame while a selection is shown
+static void edit_outline(bool on)
+{
+	if (on && ps_rtx_debug_view != 18) { s_edit_saved_debug = ps_rtx_debug_view; ps_rtx_debug_view = 18; }
+	if (!on && ps_rtx_debug_view == 18) ps_rtx_debug_view = s_edit_saved_debug;
+}
+
+// "ok;name;world|hud;class;active recipe;<tweak_format>" with the sliders' starting values where the texture has none
+static void edit_values(LPCSTR head)
+{
+	const auto it = s_tweaks.find(s_edit_name);
+	MatTweak t = it == s_tweaks.end() ? MatTweak() : it->second;
+	const u32 cls = (s_edit_flags >> kGeomClassShift) & 255u;
+	int recipe = t.recipe >= 0 ? t.recipe : int((s_edit_flags >> kGeomRecipeShift) & 15u);
+	const bool none = recipe == 0;
+	if (!t.metal) {
+		const int from = none ? _max(recipe_index("trim"), 0) : recipe;
+		RTMetalRule r; memcpy(&r, &s_mat_classes[kMatRowRecipes + from], sizeof(r));
+		t.m_prior = r.prior; t.m_gw = r.gloss_weight; t.m_thr = r.gloss_lo; t.m_soft = r.gloss_hi - r.gloss_lo; t.m_rust = r.rust_weight; t.m_dark = r.dark_hi;
+	}
+	if (!t.levels && cls > 0 && cls < 11) { t.r_lo = s_mat_classes[cls].rough_min; t.r_hi = s_mat_classes[cls].rough_max; }
+	string512 v; tweak_format(t, v, sizeof(v));
+	xr_sprintf(s_mark_result, "%s;%s;%s;%s;%s;%s", head, s_edit_name.c_str(), s_edit_kind == 2 ? "hud" : "world", cls < 12 ? kMatNames[cls] : "?",
+		none ? (t.metal ? "trim" : "-") : s_metal_names[recipe].c_str(), v);
+}
+
+static void edit_begin(const xr_string& name, u32 tex, u32 kind, u32 flags, u32 metal)
+{
+	s_edit_name = name; s_edit_tex = tex; s_edit_kind = kind; s_edit_flags = flags; s_edit_metal = metal;
+	const auto it = s_tweaks.find(name);
+	s_edit_had = it != s_tweaks.end();
+	s_edit_backup = s_edit_had ? it->second : MatTweak();
+	s_mark_shot = Device.dwFrame;
+	RImplementation.Screenshot(IRender_interface::SM_NORMAL, nullptr); // the look before any change, for the report
+}
+
+static void edit_exit()
+{
+	s_preview_mode = -1;
+	edit_outline(false);
+	s_edit_state = 0;
+	s_sel_tex = 0xFFFFFFFFu;
+	s_click_state = 0; s_pick_xy = 0xFFFFFFFFu;
+	s_note_cat.clear(); s_note_text.clear();
+}
+
+// rt_mat_edit <pick|confirm|set rb rc mb mc recipe off|save|report|reset|cancel|recipes|hud|hudsel i>
+void mat_edit(LPCSTR args)
+{
+	string256 cmd = ""; float rb = 0, rc = 1, mb = 0, mc = 1; string64 rec = "-"; int off = 0;
+	sscanf(args ? args : "", "%63s", cmd);
+	if (!xr_strcmp(cmd, "recipes")) {
+		xr_string list;
+		for (const auto& n : s_metal_names) { if (!list.empty()) list += ","; list += n; }
+		xr_strcpy(s_mark_result, list.c_str());
+		return;
+	}
+	if (!xr_strcmp(cmd, "pick")) {
+		if (!ps_rtx_enable || !g_pGameLevel || !s_scene.ready) { xr_strcpy(s_mark_result, "error;no ray traced level"); return; }
+		if (!mat_model_on()) { xr_strcpy(s_mark_result, "error;the surface material model is off (MCM: materials)"); return; }
+		s_edit_state = 1; s_sel_tex = 0xFFFFFFFFu; s_pick_last[3] = 0;
+		edit_outline(true);
+		xr_strcpy(s_mark_result, "picking");
+		return;
+	}
+	if (!xr_strcmp(cmd, "confirm")) {
+		if (s_edit_state != 1) { xr_strcpy(s_mark_result, "error;not picking"); return; }
+		const xr_string name = s_pick_last[3] ? tex_name_of(s_pick_last[0]) : xr_string();
+		if (name.empty()) { xr_strcpy(s_mark_result, "error;nothing under the crosshair"); return; }
+		edit_begin(name, s_pick_last[0], s_pick_last[3], s_pick_last[1], s_pick_last[2]);
+		s_edit_state = 2; s_sel_tex = s_pick_last[0]; memset(s_hist, 0, sizeof(s_hist));
+		edit_outline(false);
+		edit_values("ok");
+		return;
+	}
+	if (!xr_strcmp(cmd, "click")) { // click <x 0..1> <y 0..1>: the surface under the mouse becomes the selection
+		float x = -1.f, y = -1.f; sscanf(args, "%*s %f %f", &x, &y);
+		if (!ps_rtx_enable || !g_pGameLevel || !s_scene.ready || !mat_model_on() || x < 0.f || x > 1.f || y < 0.f || y > 1.f) {
+			xr_strcpy(s_mark_result, "error;no ray traced level or bad point"); return;
+		}
+		const u32 w = _max(s_ph_w, 1u), h = _max(s_ph_h, 1u);
+		s_pick_xy = _min(u32(x * w), w - 1) | (_min(u32(y * h), h - 1) << 16);
+		s_click_state = 1;
+		xr_strcpy(s_click_result, "pending");
+		xr_strcpy(s_mark_result, "pending");
+		return;
+	}
+	if (!xr_strcmp(cmd, "clickpoll")) {
+		xr_strcpy(s_mark_result, s_click_state != 0 ? "pending" : s_click_result);
+		return;
+	}
+	if (!xr_strcmp(cmd, "note")) { // note <category>;<free text>
+		const char* v = args; while (*v && *v != ' ') ++v; while (*v == ' ') ++v;
+		xr_string all = v;
+		for (char& ch : all) if (ch == '\t' || ch == '\r' || ch == '\n') ch = ' ';
+		const size_t sep = all.find(';');
+		s_note_cat = sep == xr_string::npos ? all : all.substr(0, sep);
+		s_note_text = sep == xr_string::npos ? xr_string() : all.substr(sep + 1);
+		if (s_note_text.size() > 400) s_note_text.resize(400);
+		xr_strcpy(s_mark_result, "ok");
+		return;
+	}
+	if (!xr_strcmp(cmd, "hud")) {
+		s_hud_names.clear(); s_hud_idx.clear(); s_hud_flags.clear();
+		for (const auto& h : s_hud_texs) {
+			const xr_string n = tex_name_of(h.first);
+			if (n.empty() || std::find(s_hud_names.begin(), s_hud_names.end(), n) != s_hud_names.end()) continue;
+			s_hud_names.push_back(n); s_hud_idx.push_back(h.first); s_hud_flags.push_back(h.second);
+		}
+		xr_string list = std::to_string(s_hud_names.size()).c_str();
+		for (const auto& n : s_hud_names) if (list.size() + n.size() + 1 < sizeof(s_mark_result)) list += ";" + n;
+		xr_strcpy(s_mark_result, list.c_str());
+		return;
+	}
+	if (!xr_strcmp(cmd, "hudname")) { // the list from "hud", one name at a time (the status holds 255 characters)
+		int i = -1; sscanf(args, "%*s %d", &i);
+		xr_strcpy(s_mark_result, i >= 0 && i < int(s_hud_names.size()) ? s_hud_names[i].c_str() : "");
+		return;
+	}
+	if (!xr_strcmp(cmd, "hudsel")) {
+		int i = -1; sscanf(args, "%*s %d", &i);
+		if (i < 0 || i >= int(s_hud_names.size())) { xr_strcpy(s_mark_result, "error;no such part"); return; }
+		if (s_edit_state == 2 || s_edit_state == 3) { // leaving the previous selection unsaved restores it
+			if (s_edit_had) s_tweaks[s_edit_name] = s_edit_backup; else s_tweaks.erase(s_edit_name);
+		}
+		edit_begin(s_hud_names[i], s_hud_idx[i], 2, s_hud_flags[i], 0);
+		s_edit_state = 3; s_sel_tex = s_hud_idx[i]; memset(s_hist, 0, sizeof(s_hist));
+		edit_outline(true);
+		edit_values("ok");
+		return;
+	}
+	if (s_edit_state != 2 && s_edit_state != 3) {
+		if (!xr_strcmp(cmd, "cancel")) edit_exit();
+		xr_strcpy(s_mark_result, "error;nothing selected");
+		return;
+	}
+	if (!xr_strcmp(cmd, "set")) { // set <tweak_format values>
+		MatTweak t;
+		const char* v = args; while (*v && *v != ' ') ++v;
+		if (!tweak_parse(v, t)) { xr_strcpy(s_mark_result, "error;bad values"); return; }
+		if (t.empty()) s_tweaks.erase(s_edit_name); else s_tweaks[s_edit_name] = t;
+		edit_outline(false); // editing hides the chosen part's outline (the histogram keeps the selection)
+		edit_values("ok");
+		return;
+	}
+	if (!xr_strcmp(cmd, "preview")) { // preview <-1|0 albedo|1 gloss|2 metal|3 roughness>
+		int m = -1; sscanf(args, "%*s %d", &m);
+		s_preview_mode = clampr(m, -1, 3);
+		xr_sprintf(s_mark_result, "preview;%d", s_preview_mode);
+		return;
+	}
+	if (!xr_strcmp(cmd, "hist")) {
+		string256 h = "hist";
+		for (u32 i = 0; i < 16; ++i) { string16 n; xr_sprintf(n, ";%u", s_hist[i]); xr_strcat(h, n); }
+		xr_strcpy(s_mark_result, h);
+		return;
+	}
+	if (!xr_strcmp(cmd, "report")) { // tells, changes nothing (the screenshot was taken when the surface was chosen)
+		const auto it = s_tweaks.find(s_edit_name);
+		const MatTweak t = it == s_tweaks.end() ? MatTweak() : it->second;
+		mat_report_line("report", s_edit_name, s_edit_kind, s_edit_flags, s_edit_metal, &t);
+		string256 text; xr_sprintf(text, "reported;%s", s_edit_name.c_str());
+		mat_mark_result(text);
+		xrLogger::FlushLog();
+		return;
+	}
+	if (!xr_strcmp(cmd, "copy")) { // this adjustment on every loaded texture of the same folder
+		const size_t slash = s_edit_name.rfind('\\');
+		const xr_string folder = slash == xr_string::npos ? xr_string() : s_edit_name.substr(0, slash + 1);
+		const auto it = s_tweaks.find(s_edit_name);
+		if (folder.empty() || it == s_tweaks.end()) { xr_strcpy(s_mark_result, "error;nothing to copy"); return; }
+		const MatTweak t = it->second;
+		std::set<xr_string> names;
+		for (const auto& tx : s_scene.textures) if (tx.tex._get()) names.insert(mat_name(*tx.tex->cName));
+		u32 n = 0;
+		for (const auto& name : names)
+			if (name != s_edit_name && name.compare(0, folder.size(), folder) == 0 && name.find('\\', folder.size()) == xr_string::npos) { s_tweaks[name] = t; ++n; }
+		metal_user_save();
+		string256 note; xr_sprintf(note, "copy to %s (%u textures)", folder.c_str(), n);
+		mat_report_line(note, s_edit_name, s_edit_kind, s_edit_flags, s_edit_metal, &t);
+		xr_sprintf(s_mark_result, "copied;%u;%s", n, folder.c_str());
+		return;
+	}
+	if (!xr_strcmp(cmd, "reset")) { // back to the shipped config (its [texture_tweak] if any)
+		const auto b = s_tweaks_base.find(s_edit_name);
+		if (b != s_tweaks_base.end()) s_tweaks[s_edit_name] = b->second; else s_tweaks.erase(s_edit_name);
+		edit_values("ok");
+		return;
+	}
+	if (!xr_strcmp(cmd, "save")) {
+		const bool report = false;
+		metal_user_save();
+		const auto it = s_tweaks.find(s_edit_name);
+		const MatTweak t = it == s_tweaks.end() ? MatTweak() : it->second;
+		mat_report_line(report ? "report" : "tweak", s_edit_name, s_edit_kind, s_edit_flags, s_edit_metal, &t);
+		s_sharc_clear = true; s_gip_reset = true; s_refl_hist_reset = true;
+		string256 text;
+		xr_sprintf(text, "%s;%s", report ? "reported" : "saved", s_edit_name.c_str());
+		edit_exit();
+		mat_mark_result(text);
+		xrLogger::FlushLog();
+		return;
+	}
+	if (!xr_strcmp(cmd, "cancel")) {
+		if (s_edit_had) s_tweaks[s_edit_name] = s_edit_backup; else s_tweaks.erase(s_edit_name);
+		edit_exit();
+		xr_strcpy(s_mark_result, "cancelled");
+		return;
+	}
+	xr_strcpy(s_mark_result, "error;unknown command");
+}
+
+// RTX: the surface under the clicked pixel becomes the editor's selection (as F8 + confirm, or a weapon part)
+static void click_process(const u32 v[4])
+{
+	const u32 tex = v[0], flags = v[1], metal = v[2], kind = v[3];
+	const xr_string name = (kind == 0 || tex == 0xFFFFFFFFu) ? xr_string() : tex_name_of(tex);
+	if (name.empty()) { xr_strcpy(s_click_result, "none"); return; }
+	if (s_edit_state == 2 || s_edit_state == 3) { // leaving the previous selection unsaved restores it
+		if (s_edit_had) s_tweaks[s_edit_name] = s_edit_backup; else s_tweaks.erase(s_edit_name);
+	}
+	edit_begin(name, tex, kind, flags, metal);
+	s_edit_state = kind == 2 ? 3 : 2; s_sel_tex = tex; memset(s_hist, 0, sizeof(s_hist));
+	edit_outline(true);
+	edit_values("ok");
+	xr_strcpy(s_click_result, s_mark_result);
+}
+
+// RTX: the pick ring. A mark reads its slot once; the picking editor follows the newest finished slot.
+static void mat_mark_poll()
+{
+	const u32 f = Device.dwFrame;
+	auto read_slot = [](u32 slot, u32 v[4]) -> bool {
+		void* p = nullptr;
+		const D3D12_RANGE range = { 0, 16 };
+		if (!s_pick_rb[slot] || FAILED(s_pick_rb[slot]->Map(0, &range, &p))) return false;
+		memcpy(v, p, 16);
+		const D3D12_RANGE none = { 0, 0 };
+		s_pick_rb[slot]->Unmap(0, &none);
+		return true;
+	};
+	if (s_mark_state == 2 && f >= s_mark_frame + Scene::kRing + 2) {
+		s_mark_state = 0;
+		u32 v[4];
+		if (read_slot(s_mark_frame % kPickRing, v)) mat_mark_process(v); else mat_mark_result("mark: readback failed");
+	}
+	if (s_edit_state == 2 || s_edit_state == 3) {
+		const u32 slot = (f + 8 - (Scene::kRing + 2)) % 8;
+		void* p = nullptr;
+		const D3D12_RANGE range = { 0, 64 };
+		if (s_hist_written[slot] && s_hist_written[slot] + Scene::kRing + 2 <= f && s_hist_rb[slot] && SUCCEEDED(s_hist_rb[slot]->Map(0, &range, &p))) {
+			memcpy(s_hist, p, sizeof(s_hist));
+			const D3D12_RANGE none = { 0, 0 };
+			s_hist_rb[slot]->Unmap(0, &none);
+		}
+	}
+	if (s_click_state == 2 && f >= s_click_frame + Scene::kRing + 2) {
+		s_click_state = 0; s_pick_xy = 0xFFFFFFFFu;
+		u32 v[4];
+		if (read_slot(s_click_frame % kPickRing, v)) click_process(v); else xr_strcpy(s_click_result, "none");
+	}
+	if (s_edit_state == 1) {
+		const u32 slot = (f + kPickRing - (Scene::kRing + 2)) % kPickRing;
+		u32 v[4];
+		if (s_pick_written[slot] && s_pick_written[slot] + Scene::kRing + 2 <= f && read_slot(slot, v)) {
+			memcpy(s_pick_last, v, sizeof(v));
+			s_sel_tex = v[3] ? v[0] : 0xFFFFFFFFu;
+		}
+	}
+}
+
 bool primary_hits(CRenderTarget* t)
 {
 	s_ph_frame = 0;
-	if (!t || !ps_rtx_primary_shared || !ps_rtx_enable || Device.m_SecondViewport.IsSVPFrame() || !s_scene.ready || !s_scene.tlas)
+	mat_mark_poll();
+	if (!t || (!ps_rtx_primary_shared && !(ps_rtx_mat_classes && ps_rtx_mat_detail > 0.f && ps_rtx_mat_raster)) || !ps_rtx_enable || Device.m_SecondViewport.IsSVPFrame() || !s_scene.ready || !s_scene.tlas)
+	{
+		if (s_mark_state == 1) { s_mark_state = 0; mat_mark_result("mark: primary rays are off"); }
+		if (s_edit_state != 0) { edit_exit(); xr_strcpy(s_mark_result, "error;primary rays are off"); }
 		return false;
+	}
 	if (!check_device() || !create_pipeline(L"rt_primary_hits.hlsl", s_ph_pso, s_ph_failed))
 		return false;
 	CRT* position = t->rt_Position._get();
@@ -10099,6 +12446,8 @@ bool primary_hits(CRenderTarget* t)
 			HW.pDevice->WaitIdle();
 		if (!gip_make(s_ph_tex, w, h, DXGI_FORMAT_R32G32B32A32_UINT))
 			return false;
+		if (!s_mat_primary_texture._get()) s_mat_primary_texture = DEV->_CreateTexture("$user$rtx_mat_primary");
+		s_mat_primary_texture->surface_set(s_ph_tex.tex);
 		s_ph_w = w; s_ph_h = h;
 		Msg("* RTX: shared primary hits %ux%u", w, h);
 	}
@@ -10107,6 +12456,22 @@ bool primary_hits(CRenderTarget* t)
 	std::array<float, kConstants> c = {};
 	common_constants(c.data(), w, h, Device.dwFrame);
 	reinterpret_cast<u32*>(c.data())[27] = s_ph_tex.uav.index;
+	// RTX: the HUD models for their recipe metalness (the shadow TLAS), and the rt_mat_mark target
+	reinterpret_cast<u32*>(c.data())[28] = hud_shadow_mask();
+	c[29] = hud_clip_scale_x();
+	bool mark = false;
+	const u32 pick_slot = Device.dwFrame % kPickRing;
+	if (s_mark_state == 1 || s_edit_state == 1 || s_click_state == 1) {
+		if (!s_mark_tex.tex) gip_make(s_mark_tex, 1, 1, DXGI_FORMAT_R32G32B32A32_UINT);
+		if (!s_pick_rb[pick_slot]) s_pick_rb[pick_slot] = create_buffer(256, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+		mark = s_mark_tex.tex && s_pick_rb[pick_slot];
+		if (!mark && s_mark_state == 1) { s_mark_state = 0; mat_mark_result("mark: no readback"); }
+	}
+	reinterpret_cast<u32*>(c.data())[30] = mark ? s_mark_tex.uav.index : 0xFFFFFFFFu;
+	reinterpret_cast<u32*>(c.data())[31] = s_edit_state != 0 ? s_sel_tex : 0xFFFFFFFFu;
+	reinterpret_cast<u32*>(c.data())[32] = (mark && s_click_state == 1) ? s_pick_xy : 0xFFFFFFFFu; // the clicked pixel
+	dx12::Resource* mark_tex = mark ? s_mark_tex.tex : nullptr;
+	ID3D12Resource* mark_rb = mark ? s_pick_rb[pick_slot] : nullptr;
 
 	std::vector<Read> reads;
 	scene_reads(reads, false);
@@ -10137,12 +12502,168 @@ bool primary_hits(CRenderTarget* t)
 		l->SetComputeRootDescriptorTable(3, pos_gpu);
 		l->SetComputeRootShaderResourceView(4, geom_va);
 		l->SetComputeRootConstantBufferView(5, env_va);
+		if (mark_tex) r.Transition(mark_tex, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 		l->Dispatch((w + 7u) / 8u, (h + 7u) / 8u, 1);
-		r.Transition(out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		r.Transition(out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		if (mark_tex)
+		{
+			r.Transition(mark_tex, D3D12_RESOURCE_STATE_COPY_SOURCE);
+			D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {};
+			dst.pResource = mark_rb; dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+			dst.PlacedFootprint.Footprint = { DXGI_FORMAT_R32G32B32A32_UINT, 1, 1, 1, 256 };
+			src.pResource = mark_tex->Native(); src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; src.SubresourceIndex = 0;
+			r.List()->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+		}
 	});
 	RCache.OnFrameEnd();
+	if (mark) {
+		s_pick_written[pick_slot] = Device.dwFrame;
+		if (s_mark_state == 1) { s_mark_state = 2; s_mark_frame = Device.dwFrame; }
+		if (s_click_state == 1) { s_click_state = 2; s_click_frame = Device.dwFrame; }
+	}
 	s_ph_srv = s_ph_tex.srv.index;
 	s_ph_frame = Device.dwFrame;
+	return true;
+}
+
+Fvector4 material_constants() { Fvector4 c; c.set(material_active() ? 1.f : 0.f, float(ps_rtx_mat_raster), s_mat_classes[1].f0, s_mat_classes[2].f0); return c; }
+
+static void mat_check_settings()
+{
+	static int previous = -1;
+	static float detail = -1.f;
+	static int probe = -1, probe_hud = -1;
+	const int effective = ps_rtx_enable && ps_rtx_mat_classes && ps_rtx_mat_detail > 0.f && ps_rtx_mat_raster;
+	if (effective != previous || (effective && (detail != ps_rtx_mat_detail || probe != ps_rtx_mat_metal || probe_hud != ps_rtx_mat_metal_hud))) {
+		s_sharc_clear = true; s_gip_reset = true; s_refl_hist_reset = true;
+		previous = effective; detail = ps_rtx_mat_detail; probe = ps_rtx_mat_metal; probe_hud = ps_rtx_mat_metal_hud;
+		Msg("* RTX: material model %s (classes %d, detail %.2f, raster %d); GI/reflection histories reset", effective ? "049" : "032",ps_rtx_mat_classes,ps_rtx_mat_detail,ps_rtx_mat_raster);
+	}
+}
+
+bool material_active() { return ps_rtx_enable && ps_rtx_mat_classes && ps_rtx_mat_detail > 0.f && ps_rtx_mat_raster && s_mat_screen_frame == Device.dwFrame; }
+
+// RTX: before lighting, while rt_Color still contains albedo/gloss.
+bool materials(CRenderTarget* t)
+{
+	s_mat_screen_frame = 0;
+	const bool debug = ps_rtx_debug_view >= 14 && ps_rtx_debug_view <= 18; // 18: the F8 editor's selection outline
+	static int last_debug = -1;
+	if (debug && last_debug != ps_rtx_debug_view) {
+		Msg("* RTX: material debug %d: unknown/HUD black; bare metal silver, painted blue, wood brown, stone grey, glass cyan, liquid dark blue, ground olive, plastic purple, fabric yellow, organic pink, flora green; detail red=rougher/blue=smoother; mode17 recipe metalness (grey = metal, dark red = no recipe)", ps_rtx_debug_view);
+		last_debug = ps_rtx_debug_view;
+	}
+	if (!ps_rtx_enable || !t || s_ph_frame != Device.dwFrame || !ps_rtx_mat_classes || ps_rtx_mat_detail <= 0.f || !ps_rtx_mat_raster) return false;
+	if (!create_pipeline(L"rt_mat_screen.hlsl", s_mat_pso, s_mat_failed)) return false;
+	CRT* color = t->rt_Color._get();
+	if (!color || !color->pTexture) return false;
+	dx12::Resource* albedo = color->pTexture->surface_get();
+	if (!albedo) return false;
+	albedo->Release();
+	const u32 w = color->dwWidth, h = color->dwHeight;
+	if (s_mat_w != w || s_mat_h != h || (debug && !s_mat_debug.tex)) {
+		HW.pDevice->WaitIdle();
+		if (s_mat_texture._get()) s_mat_texture->surface_set(nullptr);
+		if (!gip_make(s_mat_screen,w,h,DXGI_FORMAT_R8G8B8A8_UNORM) || !gip_make(s_mat_low,(w+1)/2,(h+1)/2,DXGI_FORMAT_R16_FLOAT)) return false;
+		if (debug && !gip_make(s_mat_debug,w,h,DXGI_FORMAT_R8G8B8A8_UNORM)) return false;
+		if (!s_mat_texture._get()) s_mat_texture = DEV->_CreateTexture("$user$rtx_mat");
+		s_mat_texture->surface_set(s_mat_screen.tex);
+		s_mat_w=w; s_mat_h=h;
+		Msg("* RTX: screen materials %ux%u RG8 + half luma",w,h);
+	}
+	if (!s_mat_color_view.cpu.ptr && !alloc_view(s_mat_color_view)) return false;
+	if (s_mat_color_native != albedo->Native()) {
+		HW.pDevice->WaitIdle(); texture_view(albedo->Native(),s_mat_color_view.cpu); s_mat_color_native = albedo->Native();
+	}
+	const u32 color_srv = s_mat_color_view.index;
+	std::vector<Read> reads;
+	const auto env = update_env_constants(reads,false);
+	if (!env) return false;
+	const auto pso=s_mat_pso; const auto root=s_root; auto* heap=HW.pContext->ShaderVisibleHeap();
+	const auto pos_gpu=s_pos_gpu; const auto geom_va=s_scene.geom_base_buf->GetGPUVirtualAddress();
+	auto* tlas=s_scene.tlas; auto* primary=s_ph_tex.tex;
+	auto* low=s_mat_low.tex; auto* out=s_mat_screen.tex; auto* dbg=s_mat_debug.tex;
+	const auto table=s_mat_screen.uav_tbl_gpu;
+	std::array<float,kConstants> c={}; auto* u=reinterpret_cast<u32*>(c.data());
+	u[23]=color_srv; u[24]=s_mat_low.srv.index; u[26]=debug?s_mat_debug.uav.index:0xFFFFFFFFu;
+	// RTX: the editor's gloss histogram while a texture is selected for editing
+	const u32 hist_slot = Device.dwFrame % 8;
+	bool hist = (s_edit_state == 2 || s_edit_state == 3) && s_sel_tex != 0xFFFFFFFFu;
+	if (hist) {
+		if (!s_hist_tex.tex) gip_make(s_hist_tex, 16, 1, DXGI_FORMAT_R32_UINT);
+		if (!s_hist_rb[hist_slot]) s_hist_rb[hist_slot] = create_buffer(256, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+		hist = s_hist_tex.tex && s_hist_rb[hist_slot];
+	}
+	u[27] = hist ? s_hist_tex.uav.index : 0xFFFFFFFFu;
+	dx12::Resource* hist_tex = hist ? s_hist_tex.tex : nullptr;
+	ID3D12Resource* hist_rb = hist ? s_hist_rb[hist_slot] : nullptr;
+	const u32 low_uav=s_mat_low.uav.index, out_uav=s_mat_screen.uav.index;
+	const u32 debug_mode = debug ? u32(ps_rtx_debug_view) : 1u;
+	RCache.OnFrameEnd();
+	HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) mutable {
+		for (const auto& x:reads) r.Transition(x.res,x.state);
+		r.Transition(albedo,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		r.Transition(primary,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		r.Transition(low,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		if (hist_tex) r.Transition(hist_tex,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		auto* l=r.List(); l->SetDescriptorHeaps(1,&heap); l->SetComputeRootSignature(root); l->SetPipelineState(pso);
+		l->SetComputeRootShaderResourceView(1,tlas->GetGPUVirtualAddress()); l->SetComputeRootDescriptorTable(2,table);
+		l->SetComputeRootDescriptorTable(3,pos_gpu); l->SetComputeRootShaderResourceView(4,geom_va); l->SetComputeRootConstantBufferView(5,env);
+		auto* v=reinterpret_cast<u32*>(c.data()); v[20]=(w+1)/2; v[21]=(h+1)/2; v[22]=0; v[25]=low_uav;
+		l->SetComputeRoot32BitConstants(0,kConstants,c.data(),0); l->Dispatch((v[20]+7)/8,(v[21]+7)/8,1);
+		r.Transition(low,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		if (hist_tex) { // the histogram cleared by the first pass before the second counts into it
+			D3D12_RESOURCE_BARRIER ub = {}; ub.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; ub.UAV.pResource = hist_tex->Native();
+			l->ResourceBarrier(1, &ub);
+		}
+		r.Transition(out,D3D12_RESOURCE_STATE_UNORDERED_ACCESS); if (debug) r.Transition(dbg,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		v[20]=w; v[21]=h; v[22]=debug_mode; v[25]=out_uav;
+		l->SetComputeRoot32BitConstants(0,kConstants,c.data(),0); l->Dispatch((w+7)/8,(h+7)/8,1);
+		r.Transition(out,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		if (debug) r.Transition(dbg,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		if (hist_tex) {
+			r.Transition(hist_tex,D3D12_RESOURCE_STATE_COPY_SOURCE);
+			D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {};
+			dst.pResource = hist_rb; dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+			dst.PlacedFootprint.Footprint = { DXGI_FORMAT_R32_UINT, 16, 1, 1, 256 };
+			src.pResource = hist_tex->Native(); src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; src.SubresourceIndex = 0;
+			l->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+		}
+	});
+	RCache.OnFrameEnd();
+	if (hist) s_hist_written[hist_slot] = Device.dwFrame;
+	s_mat_screen_srv=s_mat_screen.srv.index; s_mat_debug_srv=debug?s_mat_debug.srv.index:0xFFFFFFFFu;
+	s_mat_screen_frame=Device.dwFrame;
+	// RTX: the editor's 2D view, through the same material functions (same env constants as this frame)
+	if (s_preview_mode >= 0 && (s_edit_state == 2 || s_edit_state == 3) && s_edit_tex != 0xFFFFFFFFu &&
+	    create_pipeline(L"rt_mat_preview.hlsl", s_preview_pso, s_preview_failed)) {
+		const u32 P = 512;
+		bool ok = s_preview.tex != nullptr;
+		if (!ok) {
+			ok = gip_make(s_preview, P, P, DXGI_FORMAT_R8G8B8A8_UNORM);
+			if (ok) {
+				if (!s_preview_texture._get()) s_preview_texture = DEV->_CreateTexture("$user$rtx_mat_preview");
+				s_preview_texture->surface_set(s_preview.tex);
+			}
+		}
+		if (ok) {
+			const auto ti = s_mat_texinfo.find(s_edit_tex);
+			std::array<float,kConstants> pc={}; auto* pu=reinterpret_cast<u32*>(pc.data());
+			pu[0]=P; pu[1]=s_edit_tex; pu[2]=ti!=s_mat_texinfo.end()?ti->second.bump:0xFFFFFFFFu; pu[3]=s_edit_flags;
+			pu[4]=ti!=s_mat_texinfo.end()?ti->second.xmtl:0xFFFFFFFFu; pu[5]=u32(s_preview_mode); pu[6]=s_preview.uav.index; pu[7]=s_edit_kind==2?1u:0u;
+			auto* pv=s_preview.tex; const auto ppso=s_preview_pso;
+			RCache.OnFrameEnd();
+			HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
+				r.Transition(pv,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+				auto* l=r.List(); l->SetDescriptorHeaps(1,&heap); l->SetComputeRootSignature(root); l->SetPipelineState(ppso);
+				l->SetComputeRootShaderResourceView(1,tlas->GetGPUVirtualAddress()); l->SetComputeRootDescriptorTable(2,table);
+				l->SetComputeRootDescriptorTable(3,pos_gpu); l->SetComputeRootShaderResourceView(4,geom_va); l->SetComputeRootConstantBufferView(5,env);
+				l->SetComputeRoot32BitConstants(0,kConstants,pc.data(),0); l->Dispatch((P+7)/8,(P+7)/8,1);
+				r.Transition(pv,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+			});
+			RCache.OnFrameEnd();
+		}
+	}
 	return true;
 }
 
@@ -10160,7 +12681,7 @@ static void lights_surface_pass();
 // RTX: called by CRender::render_lights before the shadow maps of its shadowed lights are drawn. Notes which of
 // them are ray traced (all of them, but when rt_lights is off or the scene is not ready) so that their shadow maps are
 // not drawn (light_skip_smap); the shadow pass itself runs per light right before its accumulation (light_trace)
-void light_shadows(xr_vector<light*>& shadowed, u32 n_point, u32 n_spot)
+void light_shadows(xr_vector<light*>& shadowed, const xr_vector<light*>& unshadowed_point, const xr_vector<light*>& unshadowed_spot)
 {
 	if (s_lstat_frame != Device.dwFrame)
 	{
@@ -10192,9 +12713,11 @@ void light_shadows(xr_vector<light*>& shadowed, u32 n_point, u32 n_spot)
 	s_lsurf_call_rect[0] = s_lsurf_call_rect[1] = INT_MAX;
 	s_lsurf_call_rect[2] = s_lsurf_call_rect[3] = -1;
 	s_lstat_cur.calls++;
-	s_lstat_cur.unshadowed_point += n_point;
-	s_lstat_cur.unshadowed_spot += n_spot;
-	if (shadowed.empty())
+	s_lstat_cur.unshadowed_point += u32(unshadowed_point.size());
+	s_lstat_cur.unshadowed_spot += u32(unshadowed_spot.size());
+	const bool want_unshadowed = ps_rtx_lights_unshadowed != 0 && ps_rtx_lights_unshadowed_max > 0 &&
+	                             (!unshadowed_point.empty() || !unshadowed_spot.empty());
+	if (shadowed.empty() && !want_unshadowed)
 		return;
 
 	// a volumetric light (light shafts) still reads its shadow map: that one stays drawn
@@ -10225,6 +12748,8 @@ void light_shadows(xr_vector<light*>& shadowed, u32 n_point, u32 n_spot)
 	keys.clear();
 	for (light* L : shadowed)
 	{
+		if (light_covered_by_restir(L))
+			continue;
 		light* key = (L->flags.type == IRender_Light::OMNIPART && L->m_parent) ? L->m_parent : L; // the point light behind an omnipart face
 		auto it = std::find(keys.begin(), keys.end(), key);
 		const bool vol = vol_on && L->flags.bVolumetric;
@@ -10281,7 +12806,7 @@ void light_shadows(xr_vector<light*>& shadowed, u32 n_point, u32 n_spot)
 				// RTX: the player's flashlight sits on the body, beside/behind the camera: a door jamb or wall at the
 				// shoulder cast a wedge of shadow over the lit scene. The raster shadow map's near plane hides such
 				// occluders; skip hits this close to the player's light as well.
-				if (L->sss_is_playerlight || L->get_hud_mode() || Device.vCameraPosition.distance_to(L->position) < 1.f)
+				if (L->sss_is_playerlight || L->get_hud_mode())
 				{
 					li.exclude = _max(li.exclude, ps_rtx_light_exclude_player);
 					// RTX: GAMMA's torch hangs on the body beside the camera, so a corridor wall next to the player cast
@@ -10341,6 +12866,87 @@ void light_shadows(xr_vector<light*>& shadowed, u32 n_point, u32 n_spot)
 			s_lstat_cur.vol_kept++;
 		else
 			s_lstat_cur.maps_skipped++;
+	}
+	// RTX: unshadowed point and spot lights (bShadow=false): pick the N brightest by screen area * luma
+	if (ok && want_unshadowed)
+	{
+		struct UnshCand
+		{
+			light* L;
+			LightInfo li;
+			int x0, y0, x1, y1;
+			float score;
+		};
+		static std::vector<UnshCand> cands;
+		cands.clear();
+		auto add_unshadowed = [&](const xr_vector<light*>& list) {
+			for (light* L : list)
+			{
+				if (!L || L->get_hud_mode() || L->sss_is_playerlight || light_covered_by_restir(L))
+					continue;
+				LightInfo li = {};
+				li.pos[0] = L->position.x;
+				li.pos[1] = L->position.y;
+				li.pos[2] = L->position.z;
+				li.range = L->range;
+				if (L->flags.type == IRender_Light::SPOT)
+				{
+					Fvector dir = L->direction;
+					dir.normalize_safe();
+					li.dir[0] = dir.x;
+					li.dir[1] = dir.y;
+					li.dir[2] = dir.z;
+					const float half = L->cone * 0.5f + 0.05f;
+					li.cos_half = half < 1.4f ? cosf(half) : -1.f;
+					li.radius = _min(ps_rtx_light_radius * 0.5f, 0.35f);
+				}
+				else
+				{
+					li.dir[0] = 0.f;
+					li.dir[1] = 0.f;
+					li.dir[2] = 1.f;
+					li.cos_half = -1.f;
+					li.radius = _min(ps_rtx_light_radius * 0.7f, 0.35f);
+				}
+				li.exclude = _max(ps_rtx_light_exclude, 0.f);
+				int fx0 = 0, fy0 = 0, fx1 = -1, fy1 = -1;
+				if (!light_screen_rect(li, s_lights_w, s_lights_h, fx0, fy0, fx1, fy1))
+					continue;
+				const float area = float(fx1 - fx0 + 1) * float(fy1 - fy0 + 1) / (float(s_lights_w) * float(s_lights_h));
+				const float luma = _max(0.2126f * fabsf(L->color.r) + 0.7152f * fabsf(L->color.g) + 0.0722f * fabsf(L->color.b), 0.01f);
+				cands.push_back({ L, li, fx0, fy0, fx1, fy1, area * luma });
+			}
+		};
+		add_unshadowed(unshadowed_point);
+		add_unshadowed(unshadowed_spot);
+		std::sort(cands.begin(), cands.end(), [](const UnshCand& a, const UnshCand& b) { return a.score > b.score; });
+		const size_t limit = _min(cands.size(), size_t(ps_rtx_lights_unshadowed_max));
+		for (size_t ci = 0; ci < limit; ++ci)
+		{
+			const UnshCand& c = cands[ci];
+			const u32 gidx = u32(s_light_groups.size());
+			LightGroup g = {};
+			g.key = c.L;
+			g.slot = -1;
+			g.x0 = c.x0;
+			g.y0 = c.y0;
+			g.x1 = c.x1;
+			g.y1 = c.y1;
+			g.rect_ok = true;
+			g.info = c.li;
+			s_light_groups.push_back(g);
+			s_lsurf_call_rect[0] = _min(s_lsurf_call_rect[0], c.x0);
+			s_lsurf_call_rect[1] = _min(s_lsurf_call_rect[1], c.y0);
+			s_lsurf_call_rect[2] = _max(s_lsurf_call_rect[2], c.x1);
+			s_lsurf_call_rect[3] = _max(s_lsurf_call_rect[3], c.y1);
+			LightRef r = {};
+			r.L = c.L;
+			r.group = gidx;
+			r.skip_smap = true;
+			r.rect_ok = true;
+			s_light_call.push_back(r);
+			s_lstat_cur.unshadowed_traced++;
+		}
 	}
 	// Soft shadows: a history slot per light group (one per whole point light or spot), the player's own first; the rest stay hard
 	const int hist_n = _min(_max(ps_rtx_lights_hist, 0), int(kMaxHistSlots));
@@ -10512,7 +13118,10 @@ bool light_trace(light* L)
 {
 	const LightRef* ref = find_light_ref(L);
 	if (!ref)
+	{
+		s_light_mask_owner = nullptr;
 		return false;
+	}
 	LightGroup& g = s_light_groups[ref->group];
 	s_light_mask_owner = L;
 	s_light_mask_frame = Device.dwFrame;
@@ -10654,6 +13263,59 @@ bool patch_light_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched)
 	for (LPCSTR p = file; *p; ++p)
 		if (*p == '\\' || *p == '/')
 			base = p + 1;
+	if (!stricmp(base, "accum_omni_unshadowed.ps"))
+	{
+		const xr_string text(data, size);
+		if (text.find("s_rtx_light") != xr_string::npos)
+			return false;
+		const size_t pl = text.find("plight_local");
+		const size_t semi = (pl != xr_string::npos) ? text.find(';', pl) : xr_string::npos;
+		if (semi == xr_string::npos)
+		{
+			Msg("! RTX: %s has no plight_local(...) call: unshadowed point shadows skipped", base);
+			return false;
+		}
+		// Extract the variable assigned from plight_local (default "light")
+		xr_string lvar = "light";
+		const size_t nl = text.rfind('\n', pl);
+		const size_t line_start = (nl == xr_string::npos) ? 0 : nl + 1;
+		const size_t eq = text.find('=', line_start);
+		if (eq != xr_string::npos && eq < pl)
+		{
+			size_t e = eq;
+			while (e > line_start && (text[e - 1] == ' ' || text[e - 1] == '\t')) --e;
+			size_t b = e;
+			while (b > line_start && (isalnum(u8(text[b - 1])) || text[b - 1] == '_')) --b;
+			if (b < e) lvar = text.substr(b, e - b);
+		}
+		// Extract SV_Position parameter name (default "pos2d")
+		xr_string svpos = "pos2d";
+		const size_t sv = text.find("SV_Position");
+		if (sv != xr_string::npos)
+		{
+			size_t c = sv;
+			while (c > 0 && text[c] != ':') --c;
+			if (text[c] == ':')
+			{
+				size_t e = c;
+				while (e > 0 && (text[e - 1] == ' ' || text[e - 1] == '\t')) --e;
+				size_t b = e;
+				while (b > 0 && (isalnum(u8(text[b - 1])) || text[b - 1] == '_')) --b;
+				if (b < e) svpos = text.substr(b, e - b);
+			}
+		}
+		xr_string body = text;
+		const xr_string inj = xr_string("\n\tif (rtx_light.x > 0.5f) { float _rtx_s = s_rtx_light.Load(int3(int2(") + svpos +
+		                      ".xy), 0)); if (_rtx_s <= 0.0f) return (float4)0; " + lvar + " *= _rtx_s; }\n";
+		body.insert(semi + 1, inj);
+		xr_string out = "Texture2D<float> s_rtx_light;\n"
+		                "uniform float4 rtx_light; // x: 1 the ray traced mask replaces this unshadowed point light's visibility (r4_rtx)\n"
+		                "#line 1\n";
+		out += body;
+		patched.swap(out);
+		Msg("* RTX: %s: unshadowed point shadows read through s_rtx_light (var=%s, pos=%s)", base, lvar.c_str(), svpos.c_str());
+		return true;
+	}
 	if (stricmp(base, "accum_base.ps"))
 		return false;
 	const xr_string text(data, size);
@@ -10667,13 +13329,76 @@ bool patch_light_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched)
 		Msg("! RTX: %s has no shadow( PS ) call: the ray traced light shadows don't reach this pass", base);
 		return false;
 	}
+	// RTX: unshadowed spot shaders (accum_spot_unshadowed.ps) #include accum_base.ps without USE_SHADOW;
+	// add an #else branch inside #ifdef USE_SHADOW so they still read the RT mask when rtx_light.x is 1.
+	bool unsh_spot_ok = false;
+	const size_t rtx_pos = body.find("rtx_light_shadow");
+	if (rtx_pos != xr_string::npos)
+	{
+		size_t if_pos = body.rfind("#ifdef", rtx_pos);
+		while (if_pos != xr_string::npos)
+		{
+			size_t k = if_pos + 6;
+			while (k < body.size() && (body[k] == ' ' || body[k] == '\t')) ++k;
+			if (body.compare(k, 10, "USE_SHADOW") == 0)
+				break;
+			if (if_pos == 0) { if_pos = xr_string::npos; break; }
+			if_pos = body.rfind("#ifdef", if_pos - 1);
+		}
+		if (if_pos != xr_string::npos)
+		{
+			const size_t eol = body.find('\n', if_pos);
+			int depth = 1;
+			bool has_else = false;
+			size_t scan = (eol == xr_string::npos) ? body.size() : eol + 1;
+			size_t endif_pos = xr_string::npos;
+			while (scan < body.size())
+			{
+				size_t nl = body.find('\n', scan);
+				if (nl == xr_string::npos) nl = body.size();
+				size_t t = scan;
+				while (t < nl && (body[t] == ' ' || body[t] == '\t')) ++t;
+				if (t < nl && body[t] == '#')
+				{
+					++t;
+					while (t < nl && (body[t] == ' ' || body[t] == '\t')) ++t;
+					if (body.compare(t, 2, "if") == 0) ++depth;
+					else if (depth == 1 && body.compare(t, 4, "else") == 0) { has_else = true; break; }
+					else if (body.compare(t, 5, "endif") == 0 && --depth == 0) { endif_pos = scan; break; }
+				}
+				scan = (nl < body.size()) ? (nl + 1) : nl;
+			}
+			if (endif_pos != xr_string::npos && !has_else)
+			{
+				// Extract LHS variable assigned from rtx_light_shadow (default "s")
+				xr_string svar = "s";
+				const size_t rnl = body.rfind('\n', rtx_pos);
+				const size_t rl = (rnl == xr_string::npos) ? 0 : rnl + 1;
+				const size_t req = body.find('=', rl);
+				if (req != xr_string::npos && req < rtx_pos)
+				{
+					size_t e = req;
+					while (e > rl && (body[e - 1] == ' ' || body[e - 1] == '\t')) --e;
+					size_t b = e;
+					while (b > rl && (isalnum(u8(body[b - 1])) || body[b - 1] == '_')) --b;
+					if (b < e) svar = body.substr(b, e - b);
+				}
+				const xr_string else_inj = xr_string("\t#else\n\t\tif (rtx_light.x > 0.5f) ") + svar +
+				                           " = s_rtx_light.Load(int3(int2(pos2d.xy), 0));\n";
+				body.insert(endif_pos, else_inj);
+				unsh_spot_ok = true;
+			}
+		}
+	}
+	if (!unsh_spot_ok)
+		Msg("! RTX: %s: could not inject #else branch in #ifdef USE_SHADOW for unshadowed spots", base);
 	xr_string out = "Texture2D<float> s_rtx_light;\n"
 	                "uniform float4 rtx_light; // x: 1 the ray traced mask replaces this light's shadow map (r4_rtx)\n"
 	                "#define rtx_light_shadow(ps_, pix_) (rtx_light.x > 0.5f ? s_rtx_light.Load(int3(int2(pix_), 0)) : shadow(ps_))\n"
 	                "#line 1\n";
 	out += body;
 	patched.swap(out);
-	Msg("* RTX: %s: the local lights' shadow read through rtx_light_shadow (%u place(s))", base, count);
+	Msg("* RTX: %s: the local lights' shadow read through rtx_light_shadow (%u place(s), unshadowed spot=%s)", base, count, unsh_spot_ok ? "on" : "off");
 	return true;
 }
 
@@ -10681,10 +13406,10 @@ static void log_light_stats()
 {
 	const LightStats& s = s_lstat_last;
 	Msg("* RTX: lights (rt_lights %d): last frame %u shadowed lights, %u ray traced passes over %.1f%% of the screen in all (%u shadow maps not drawn, %u volumetric keep theirs), "
-	    "%u unshadowed point + %u spot, %u render_lights calls, primary rays over %.1f%% of the screen; soft shadows %s (%d history slots, radius %.2f m, exclude %.2f m): %u lights, "
+	    "%u unshadowed point + %u spot (%u RT-traced), %u render_lights calls, primary rays over %.1f%% of the screen; soft shadows %s (%d history slots, radius %.2f m, exclude %.2f m): %u lights, "
 	    "%u history slots changed hands (%u since start), %u whole-history resets since start",
 	    ps_rtx_lights, s.shadowed, s.passes, s_lights_w ? 100.0 * double(s.pixels) / (double(s_lights_w) * double(s_lights_h)) : 0.0,
-	    s.maps_skipped, s.vol_kept, s.unshadowed_point, s.unshadowed_spot, s.calls,
+	    s.maps_skipped, s.vol_kept, s.unshadowed_point, s.unshadowed_spot, s.unshadowed_traced, s.calls,
 	    s_lights_w ? 100.0 * double(s.pixels_surface) / (double(s_lights_w) * double(s_lights_h)) : 0.0,
 	    ps_rtx_lights_soft ? "on" : "off", ps_rtx_lights_hist, ps_rtx_light_radius, ps_rtx_light_exclude, s.soft, s.hist_changes, s_lstat_hist_changes_total,
 	    s_lstat_hist_resets_total);
@@ -10756,6 +13481,13 @@ bool patch_lmodel_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched)
 	            "#ifdef RTX_SUN_DECL\n"
 	            "        if (rtx_sun.x > 0.5f) light += albedo * (rtx_sun.z * pow(saturate(dot(-V, L)), 3.0f)); // RTX: sun through the leaf\n"
 	            "#endif\n");
+	// RTX: consume the same precomputed perceptual roughness as reflections.
+	const char* mat_anchor = "float3 light = Lit_BRDF";
+	const size_t mat_at = text.find(mat_anchor);
+	if (mat_at != xr_string::npos) text.insert(mat_at,
+		"#ifdef RTX_MAT_DECL\n"
+		"    if (rtx_mat.y > .5f && !m_flora) { float4 M=rtx_mat_read(); if (M.w>.5f) { if (!m_hud || M.w>1.5f) rough=M.x; surf_metal=M.y; { float3 _mf=apply_metal_f0(albedo); float _ml=max(dot(_mf,float3(.2126f,.7152f,.0722f)),1e-4f); float _mt=max(_ml,_rtx_metal_bright); _mf=lerp(_mf*(_mt/_ml),_mt.xxx,saturate((_mt-_ml)/_mt)*.35f); _mf/=max(max(_mf.r,max(_mf.g,_mf.b)),1.f); specular=lerp(M.z>=0.f?M.z.xxx:specular,_mf,M.y); } } }\n"
+		"#endif\n    ");
 	patched.swap(text);
 	Msg("* RTX: lmodel.h: leaves and grass glow with the sun through them (rtx_sun.z)");
 	return true;
@@ -10869,6 +13601,343 @@ bool patch_water_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched)
 	return true;
 }
 
+bool patch_rain_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched)
+{
+	LPCSTR base = file;
+	for (LPCSTR p = file; *p; ++p)
+		if (*p == '\\' || *p == '/')
+			base = p + 1;
+	if (stricmp(base, "rain_patch_normal.ps") &&
+	    stricmp(base, "rain_patch_normal_nomsaa.ps") &&
+	    stricmp(base, "rain_patch_normal_msaa.ps"))
+		return false;
+
+	xr_string text(data, size);
+	if (text.find("rtx_rain") != xr_string::npos)
+		return false;
+	const size_t call = text.find("shadow_rain(");
+	if (call == xr_string::npos)
+		return false;
+
+	int depth = 0;
+	size_t end = xr_string::npos;
+	for (size_t i = call + strlen("shadow_rain"); i < text.size(); ++i)
+	{
+		if (text[i] == '(')
+			++depth;
+		else if (text[i] == ')')
+		{
+			--depth;
+			if (depth == 0)
+			{
+				end = i;
+				break;
+			}
+		}
+	}
+	if (end == xr_string::npos)
+	{
+		Msg("! RTX: %s has an unexpected shadow_rain call layout", base);
+		return false;
+	}
+
+	const xr_string orig = text.substr(call, end - call + 1);
+	const xr_string repl = "((rtx_rain.x > 0.5f) ? s_rtx_rain.SampleLevel(smp_linear, tc, 0).r : " + orig + ")";
+	text.replace(call, orig.size(), repl);
+
+	size_t ins = 0;
+	size_t pos = 0;
+	while ((pos = text.find("#include", pos)) != xr_string::npos)
+	{
+		const size_t nl = text.find('\n', pos);
+		if (nl == xr_string::npos)
+			break;
+		ins = nl + 1;
+		pos = ins;
+	}
+	text.insert(ins, "uniform float4 rtx_rain; // x: RT rain sky exposure active\nTexture2D s_rtx_rain;\n#line 2\n");
+	patched.swap(text);
+	Msg("* RTX: %s: reads 1/4-res RT rain exposure under rt_rain 1", base);
+	return true;
+}
+
+bool patch_particle_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched)
+{
+	LPCSTR base = file;
+	for (LPCSTR p = file; *p; ++p)
+		if (*p == '\\' || *p == '/')
+			base = p + 1;
+	const bool is_part = !stricmp(base, "particle.ps") || !stricmp(base, "particleTGZ.ps");
+	const bool is_rain = !stricmp(base, "effects_rain.ps");
+	if (!is_part && !is_rain)
+		return false;
+
+	xr_string text(data, size);
+	if (text.find("rtx_particle") != xr_string::npos)
+		return false;
+
+	if (is_part)
+	{
+		const size_t p_clip = text.find("clip(");
+		const size_t p_res = text.find("float4 result");
+		const size_t p_semi = (p_res != xr_string::npos) ? text.find(';', p_res) : xr_string::npos;
+		const size_t p_ret = (p_clip != xr_string::npos) ? text.find("return", p_clip) : xr_string::npos;
+		if (p_res == xr_string::npos || p_semi == xr_string::npos || p_ret == xr_string::npos)
+		{
+			Msg("! RTX: %s has an unexpected layout: particle RT lighting skipped", base);
+			return false;
+		}
+		text.insert(p_ret,
+			"\tif (rtx_particle.x > 0.5f && rtx_particle.x < 1.5f && rtx_part_sun.w > 0.5f)\n"
+			"\t\tresult.rgb = float3(1.0f, 0.0f, 1.0f);\n"
+			"\telse if (rtx_particle.x > 0.5f && rtx_particle.x < 1.5f && rtx_particle.y > 0.5f)\n"
+			"\t\tresult.rgb = _rtx_p_shade_particle(result.rgb, I.hpos);\n\t");
+	}
+	else
+	{
+		const char* k_hemi = "Screen += L_hemi_color.rgb * ssfx_rain_setup.y;";
+		const size_t p_struct = text.find("struct p_Rain");
+		const size_t p_s_end = (p_struct != xr_string::npos) ? text.find("};", p_struct) : xr_string::npos;
+		const size_t p_hemi = text.find(k_hemi);
+		if (p_s_end == xr_string::npos || p_hemi == xr_string::npos)
+		{
+			Msg("! RTX: %s has an unexpected layout: rain RT lighting skipped", base);
+			return false;
+		}
+		text.replace(p_hemi, strlen(k_hemi),
+			"if (rtx_particle.x > 1.5f && rtx_part_sun.w > 0.5f)\n"
+			"\t\tScreen = float3(0.0f, 1.0f, 1.0f);\n"
+			"\telse if (rtx_particle.x > 1.5f && rtx_particle.y > 0.5f)\n"
+			"\t\tScreen = _rtx_p_shade_rain(Screen, ssfx_rain_setup.y, I.hpos);\n"
+			"\telse\n"
+			"\t\tScreen += L_hemi_color.rgb * ssfx_rain_setup.y;");
+		text.insert(p_s_end, "\tfloat4 hpos : SV_Position;\n");
+	}
+
+	size_t ins = 0;
+	size_t pos = 0;
+	while ((pos = text.find("#include", pos)) != xr_string::npos)
+	{
+		const size_t nl = text.find('\n', pos);
+		if (nl == xr_string::npos)
+			break;
+		ins = nl + 1;
+		pos = ins;
+	}
+
+	static const char* kPartHdr =
+		"Texture2D<float>  s_rtx_vol;\n"
+		"Texture2D<float4> s_rtx_gi_irr;\n"
+		"Texture2D<float2> s_rtx_gi_dist;\n"
+		"Texture2D<float4> s_rtx_gi_state;\n"
+		"Texture2D<float4> s_rtx_part_lights;\n"
+		"Texture2D<float4> s_rtx_rain_lights;\n"
+		"uniform float4 rtx_particle;     // x: class (0 none, 1 particle, 2 rain), y: lit active, z: local lights, w: gain\n"
+		"uniform float4 rtx_part_vol;     // x: vol active, y: fog phase g, zw: 1 / render size\n"
+		"uniform float4 rtx_part_sun;     // xyz: linear sun radiance\n"
+		"uniform float4 rtx_part_sun_dir; // xyz: to_sun normalized (world), w: torch scale\n"
+		"uniform float4 rtx_part_sky;     // xyz: linear sky+amb fallback, w: fog active\n"
+		"uniform float4 rtx_part_gi;      // x: gi active, y: intensity, z: sp0, w: sp1\n"
+		"uniform float4 rtx_part_gi_o0;   // xyz: cascade 0 origin\n"
+		"uniform float4 rtx_part_gi_o1;   // xyz: cascade 1 origin\n"
+		"float3 _rtx_p_srgb_to_lin(float3 c) {\n"
+		"    c = max(c, 0.0f);\n"
+		"    float3 lo = c / 12.92f;\n"
+		"    float3 hi = pow(max((c + 0.055f) / 1.055f, 0.0f), 2.4f);\n"
+		"    return (c <= 0.04045f) ? lo : hi;\n"
+		"}\n"
+		"float3 _rtx_p_lin_to_srgb(float3 c) {\n"
+		"    c = max(c, 0.0f);\n"
+		"    float3 lo = c * 12.92f;\n"
+		"    float3 hi = 1.055f * pow(c, 1.0f / 2.4f) - 0.055f;\n"
+		"    return (c < 0.0031308f) ? lo : hi;\n"
+		"}\n"
+		"float3 _rtx_p_fit_albedo(float3 raw_srgb) {\n"
+		"    float3 lin = _rtx_p_srgb_to_lin(saturate(raw_srgb));\n"
+		"    float lum = dot(lin, float3(0.2126f, 0.7152f, 0.0722f));\n"
+		"    if (lum <= 1e-5f) return 0.0f;\n"
+		"    float lum_fit = lerp(0.18f, 0.85f, pow(saturate(lum), 0.55f)) * smoothstep(0.0f, 0.015f, lum);\n"
+		"    return min(lin * (lum_fit / lum), 0.90f);\n"
+		"}\n"
+		"float _rtx_p_hg(float mu, float g) {\n"
+		"    float g2 = g * g;\n"
+		"    float d = max(1.0f + g2 - 2.0f * g * mu, 1e-3f);\n"
+		"    return (1.0f - g2) / (4.0f * 3.14159265f * d * sqrt(d));\n"
+		"}\n"
+		"float _rtx_p_smoke_phase(float mu, float g) {\n"
+		"    return lerp(0.55f * _rtx_p_hg(mu, g) + 0.45f * _rtx_p_hg(mu, -0.30f * g), 0.07957747f, 0.35f);\n"
+		"}\n"
+		"float _rtx_p_rain_phase(float mu) {\n"
+		"    return 0.55f * _rtx_p_hg(mu, 0.60f) + 0.25f * _rtx_p_hg(mu, -0.35f) + 0.20f * 0.07957747f;\n"
+		"}\n"
+		"float _rtx_p_vol_tile(float2 xy, float z) {\n"
+		"    const float2 dims = float2(160.0f, 90.0f);\n"
+		"    float2 c = clamp(xy, 0.5f, dims - 0.5f);\n"
+		"    float2 tile = float2(fmod(z, 8.0f), floor(z / 8.0f)) * dims;\n"
+		"    return s_rtx_vol.SampleLevel(smp_rtlinear, (tile + c) / (dims * 8.0f), 0);\n"
+		"}\n"
+		"float _rtx_p_vol_vis(float2 uv, float d) {\n"
+		"    float s = clamp(log2(max(d, 0.5f) / 0.5f) / log2(400.0f) * 64.0f - 0.5f, 0.0f, 63.0f);\n"
+		"    float z0 = floor(s);\n"
+		"    float2 xy = uv * float2(160.0f, 90.0f);\n"
+		"    return lerp(_rtx_p_vol_tile(xy, z0), _rtx_p_vol_tile(xy, min(z0 + 1.0f, 63.0f)), s - z0);\n"
+		"}\n"
+		"float3 _rtx_p_atlas3_tile(Texture2D<float4> tex, float2 xy, float z) {\n"
+		"    const float2 dims = float2(160.0f, 90.0f);\n"
+		"    float2 c = clamp(xy, 0.5f, dims - 0.5f);\n"
+		"    float2 tile = float2(fmod(z, 8.0f), floor(z / 8.0f)) * dims;\n"
+		"    return tex.SampleLevel(smp_rtlinear, (tile + c) / (dims * 8.0f), 0).rgb;\n"
+		"}\n"
+		"float3 _rtx_p_atlas3(Texture2D<float4> tex, float2 uv, float d) {\n"
+		"    float s = clamp(log2(max(d, 0.5f) / 0.5f) / log2(400.0f) * 64.0f - 0.5f, 0.0f, 63.0f);\n"
+		"    float z0 = floor(s);\n"
+		"    float2 xy = uv * float2(160.0f, 90.0f);\n"
+		"    return lerp(_rtx_p_atlas3_tile(tex, xy, z0), _rtx_p_atlas3_tile(tex, xy, min(z0 + 1.0f, 63.0f)), s - z0);\n"
+		"}\n"
+		"float2 _rtx_p_gi_oct(float3 v) {\n"
+		"    float3 n = v / max(abs(v.x) + abs(v.y) + abs(v.z), 1e-8f);\n"
+		"    if (n.z < 0.0f) n.xy = (1.0f - abs(n.yx)) * float2(n.x >= 0.0f ? 1.0f : -1.0f, n.y >= 0.0f ? 1.0f : -1.0f);\n"
+		"    return n.xy;\n"
+		"}\n"
+		"float2 _rtx_p_gi_uv(uint pid, float3 dir, uint res) {\n"
+		"    uint col = pid & 63u; uint row = pid >> 6; uint stride = res + 2u;\n"
+		"    float2 local_tex = (_rtx_p_gi_oct(dir) * 0.5f + 0.5f) * float(res) + 1.0f;\n"
+		"    return (float2(col * stride, row * stride) + local_tex) / float2(64.0f * float(stride), 68.0f * float(stride));\n"
+		"}\n"
+		"uint _rtx_p_gi_pid(int3 wc, int3 dims, uint base_p) {\n"
+		"    int3 p = wc % dims;\n"
+		"    if (p.x < 0) p.x += dims.x; if (p.y < 0) p.y += dims.y; if (p.z < 0) p.z += dims.z;\n"
+		"    return base_p + uint((p.y * dims.z + p.z) * dims.x + p.x);\n"
+		"}\n"
+		"float3 _rtx_p_gi_dec_half(float3 enc) { float3 e = max(enc, 0.0f); return e * e * sqrt(e); }\n"
+		"float _rtx_p_gi_blend(float3 wp, int3 dims, float sp) {\n"
+		"    float3 he = (float3(dims - 1) * 0.5f - 1.0f) * sp;\n"
+		"    float3 e = (he - abs(wp - eye_position)) / max(sp, 0.1f);\n"
+		"    return saturate(min(e.x, min(e.y, e.z)));\n"
+		"}\n"
+		"float3 _rtx_p_gi_cascade(float3 wp, float3 bp, float3 wn, int3 orig, int3 dims, uint base_p, float sp, out float out_w) {\n"
+		"    out_w = 0.0f;\n"
+		"    int3 min_c = orig - dims / 2;\n"
+		"    float3 rel = bp / sp - float3(min_c);\n"
+		"    int3 bc = clamp(int3(floor(rel)), int3(0, 0, 0), dims - int3(2, 2, 2));\n"
+		"    float3 alpha = saturate(rel - float3(bc));\n"
+		"    float3 sum_i = 0.0f; float sum_w = 0.0f; float3 fb_i = 0.0f; float fb_w = 0.0f; float conf = 0.0f;\n"
+		"    [unroll] for (uint ci = 0u; ci < 8u; ++ci) {\n"
+		"        int3 off = int3(int(ci & 1u), int((ci >> 1) & 1u), int((ci >> 2) & 1u));\n"
+		"        int3 wc = min_c + bc + off;\n"
+		"        uint pid = _rtx_p_gi_pid(wc, dims, base_p);\n"
+		"        float4 st = s_rtx_gi_state.Load(int3(int(pid & 63u), int(pid >> 6), 0));\n"
+		"        float3 tr = max(lerp(1.0f - alpha, alpha, float3(off)), 0.001f); float tw = tr.x * tr.y * tr.z;\n"
+		"        float live = saturate(st.w * 10.0f); conf += tw * live;\n"
+		"        if (st.w <= 0.0f) continue;\n"
+		"        float3 pp = float3(wc) * sp + st.xyz;\n"
+		"        float w_dir = saturate((dot(normalize(pp - wp), wn) + 1.0f) * 0.5f);\n"
+		"        float w = (w_dir * w_dir) + 0.2f;\n"
+		"        float3 tp = pp - bp; float dist = length(tp);\n"
+		"        float2 mom = s_rtx_gi_dist.SampleLevel(smp_rtlinear, _rtx_p_gi_uv(pid, -tp / max(dist, 1e-4f), 16u), 0).xy;\n"
+		"        if (dist > mom.x) {\n"
+		"            float var = max(abs(mom.y - mom.x * mom.x), 0.015f); float diff = dist - mom.x;\n"
+		"            float cheb = var / (var + diff * diff); w *= max(cheb * cheb * cheb, 0.05f);\n"
+		"        }\n"
+		"        w = max(w, 1e-6f); if (w < 0.2f) w *= (w * w) / 0.04f;\n"
+		"        w *= live;\n"
+		"        float3 ie = _rtx_p_gi_dec_half(s_rtx_gi_irr.SampleLevel(smp_rtlinear, _rtx_p_gi_uv(pid, wn, 8u), 0).rgb);\n"
+		"        if (tw > 0.0f) { fb_i += ie * tw; fb_w += tw; }\n"
+		"        float fw = w * tw;\n"
+		"        if (fw > 1e-6f) { sum_i += ie * fw; sum_w += fw; }\n"
+		"    }\n"
+		"    float tot_w = sum_w + fb_w * 1e-4f; if (tot_w <= 1e-8f) return 0.0f;\n"
+		"    out_w = conf; float3 g2 = (sum_i + fb_i * 1e-4f) / tot_w; return g2 * g2;\n"
+		"}\n"
+		"float3 _rtx_p_gi_sample_c(float3 wp, float3 wn, float3 vd, out float cov) {\n"
+		"    int3 d0 = int3(16, 9, 16); int3 d1 = int3(16, 8, 16);\n"
+		"    int3 o0 = int3(round(rtx_part_gi_o0.xyz)); int3 o1 = int3(round(rtx_part_gi_o1.xyz));\n"
+		"    float s0 = rtx_part_gi.z; float s1 = rtx_part_gi.w;\n"
+		"    float b0 = _rtx_p_gi_blend(wp, d0, s0); float b1 = _rtx_p_gi_blend(wp, d1, s1);\n"
+		"    float3 bdir = wn * 0.2f + vd * 0.8f; float bias0 = 0.225f * s0; float bias1 = 0.225f * s1;\n"
+		"    float w0 = 0.0f; float3 irr0 = 0.0f; float w1 = 0.0f; float3 irr1 = 0.0f;\n"
+		"    if (b0 > 0.0f) irr0 = _rtx_p_gi_cascade(wp, wp + bdir * bias0, wn, o0, d0, 0u, s0, w0);\n"
+		"    float c0 = b0 * smoothstep(0.15f, 0.6f, w0);\n"
+		"    if (c0 >= 0.999f) { cov = 1.0f; return irr0 * rtx_part_gi.y; }\n"
+		"    if (b1 > 0.0f) irr1 = _rtx_p_gi_cascade(wp, wp + bdir * bias1, wn, o1, d1, 2304u, s1, w1);\n"
+		"    float c1 = b1 * smoothstep(0.15f, 0.6f, w1);\n"
+		"    cov = c0 + (1.0f - c0) * c1;\n"
+		"    if (cov <= 1e-4f) return 0.0f;\n"
+		"    return (irr0 * c0 + irr1 * ((1.0f - c0) * c1)) / cov * rtx_part_gi.y;\n"
+		"}\n"
+		"float3 _rtx_p_amb(float3 wp, float3 vd) {\n"
+		"    float3 sky = max(rtx_part_sky.rgb, 0.0f);\n"
+		"    if (rtx_part_gi.x < 0.5f) return sky;\n"
+		"    float cov0 = 0.0f, cov1 = 0.0f;\n"
+		"    float3 u0 = _rtx_p_gi_sample_c(wp, float3(0.0f, 1.0f, 0.0f), vd, cov0);\n"
+		"    float3 d0 = _rtx_p_gi_sample_c(wp, float3(0.0f, -1.0f, 0.0f), vd, cov1);\n"
+		"    float cov = 0.5f * (cov0 + cov1);\n"
+		"    return lerp(sky, 0.5f * (u0 + d0), saturate(cov));\n"
+		"}\n"
+		"float3 _rtx_p_shade_particle(float3 raw_srgb, float4 hpos) {\n"
+		"    float z = rcp(max(hpos.w, 1e-6f));\n"
+		"    float3 P = float3((hpos.xy * pos_decompression_params.zw - pos_decompression_params.xy) * z, z);\n"
+		"    float3 wp = mul(m_inv_V, float4(P, 1.0f)).xyz;\n"
+		"    float d = length(P);\n"
+		"    float3 V = normalize(eye_position - wp);\n"
+		"    float2 uv = clamp(hpos.xy * rtx_part_vol.zw, 0.5f / float2(160.0f, 90.0f), 1.0f - 0.5f / float2(160.0f, 90.0f));\n"
+		"    float vis = (rtx_part_vol.x > 0.5f) ? _rtx_p_vol_vis(uv, d) : 1.0f;\n"
+		"    float mu = dot(rtx_part_sun_dir.xyz, -V);\n"
+		"    float3 sun_in = rtx_part_sun.rgb * (vis * _rtx_p_smoke_phase(mu, rtx_part_vol.y) * 12.5663706f);\n"
+		"    float3 amb_in = _rtx_p_amb(wp, V);\n"
+		"    float3 loc_in = (rtx_particle.z > 0.5f) ? max(_rtx_p_atlas3(s_rtx_part_lights, uv, d), 0.0f) : 0.0f;\n"
+		"    float3 albedo = _rtx_p_srgb_to_lin(saturate(raw_srgb));\n"
+		"    float3 lit = albedo * (sun_in + amb_in + loc_in) * rtx_particle.w;\n"
+		"    return saturate(_rtx_p_lin_to_srgb(lit));\n"
+		"}\n"
+		"float3 _rtx_p_shade_rain(float3 screen_srgb, float rain_bright, float4 hpos) {\n"
+		"    float z = rcp(max(hpos.w, 1e-6f));\n"
+		"    float3 P = float3((hpos.xy * pos_decompression_params.zw - pos_decompression_params.xy) * z, z);\n"
+		"    float3 wp = mul(m_inv_V, float4(P, 1.0f)).xyz;\n"
+		"    float d = length(P);\n"
+		"    float3 V = normalize(eye_position - wp);\n"
+		"    float2 uv = clamp(hpos.xy * rtx_part_vol.zw, 0.5f / float2(160.0f, 90.0f), 1.0f - 0.5f / float2(160.0f, 90.0f));\n"
+		"    float vis = (rtx_part_vol.x > 0.5f) ? _rtx_p_vol_vis(uv, d) : 1.0f;\n"
+		"    float mu = dot(rtx_part_sun_dir.xyz, -V);\n"
+		"    float3 sun_in = rtx_part_sun.rgb * (vis * _rtx_p_rain_phase(mu) * 3.14159265f);\n"
+		"    float3 amb_in = _rtx_p_amb(wp, V);\n"
+		"    float3 loc_in = (rtx_particle.z > 0.5f) ? max(_rtx_p_atlas3(s_rtx_rain_lights, uv, d), 0.0f) : 0.0f;\n"
+		"    float3 scatter = (sun_in + amb_in + loc_in) * (0.28f * rain_bright);\n"
+		"    if (rtx_part_sky.w > 0.5f && rtx_fog.x > 0.5f) {\n"
+		"        float4 fog = rtx_fog_integral(P, 1.0f);\n"
+		"        scatter *= fog.a;\n"
+		"    }\n"
+		"    float3 screen_lin = _rtx_p_srgb_to_lin(max(screen_srgb, 0.0f)) + max(scatter, 0.0f);\n"
+		"    screen_lin = screen_lin / (1.0f + screen_lin * 0.20f);\n"
+		"    return saturate(_rtx_p_lin_to_srgb(screen_lin));\n"
+		"}\n"
+		"#line 2\n";
+
+	text.insert(ins, kRtxFogDecl + xr_string(kPartHdr));
+	patched.swap(text);
+	Msg("* RTX: %s: forward RT lighting (058: sun/DDGI/sky/local lights)", base);
+	return true;
+}
+
+// RTX: the patches below change GAMMA's shaders as they are read, but the compiled shader cache was keyed by the
+// shader files alone: a changed patch kept running the old compiled code until the cache was deleted by hand
+LPCSTR shader_patch_stamp() { return __DATE__ " " __TIME__; }
+
+// RTX: capture the exact G-buffer UV; no ambiguous inverse gloss curve.
+bool patch_material_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched)
+{
+	LPCSTR base=file;
+	for (LPCSTR p=file; *p; ++p) if (*p=='\\' || *p=='/') base=p+1;
+	if (stricmp(base,"gbuffer_stage.h")) return false;
+	xr_string text(data,size);
+	const char* anchor="gbd.gloss = C.w;";
+	const auto at=text.find(anchor);
+	if (at==xr_string::npos) { Msg("! RTX: gbuffer_stage material hook not found"); return false; }
+	text.insert(at+strlen(anchor),"\n\t_rtx_mat_uv = tc;\n");
+	text.insert(0,"#ifndef RTX_MAT_DECL\n#define RTX_MAT_DECL\nTexture2D<float4> s_rtx_mat;\nTexture2D<uint4> s_rtx_mat_primary;\nuniform float4 rtx_mat;\nstatic float2 _rtx_mat_uv=0;\nstatic float _rtx_metal_bright=0;\nfloat4 rtx_mat_read() { if (rtx_mat.x < .5f) return 0; uint w,h; s_rtx_mat.GetDimensions(w,h); int3 p=int3(_rtx_mat_uv*float2(w,h),0); float4 m4=s_rtx_mat.Load(p); float2 m=m4.xy; _rtx_metal_bright=m4.z; if (m.x<=0.f) return 0; uint cls=(s_rtx_mat_primary.Load(p).z>>8u)&255u; float f0=cls==1u?rtx_mat.z:(cls==2u?rtx_mat.w:-1.f); return float4(m,f0,(s_rtx_mat_primary.Load(p).w&0x40000000u)!=0u?2:1); }\n#endif\n");
+	patched.swap(text); return true;
+}
+
 bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched)
 {
 	LPCSTR base = file;
@@ -10920,9 +13989,10 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 			}
 		}
 		{
-			// blend RT reflection radiance into env_s (before Amb_BRDF), stripping cubemap attenuations where RT/mirror applies
+			// blend RT reflection radiance into env_s (before Amb_BRDF), using RT caches for rough/invalid fallback
 			const xr_string brdf_inj =
 				"    float _rtx_rtw = 0.0f;\n"
+				"    bool  _rtx_used_rough_rt = false;\n"
 				"#ifdef RTX_REFL_COMBINE\n"
 				"    float3 _rtx_dbg_refl = 0.0f;\n"
 				"    if (_rtx_on)\n"
@@ -10932,16 +14002,43 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 				"        float  _rtx_mr = max(rtx_refl_extra.x, 0.05f);\n"
 				"        float  _rtx_fade = 1.0f - smoothstep(_rtx_mr - 0.15f, _rtx_mr, rough);\n"
 				"        float  _rtx_rt_w = saturate(_rtx_s.a * _rtx_fade);\n"
-				"        float3 _rtx_unatten = lerp(_rtx_cube, _rtx_s.rgb, _rtx_rt_w);\n"
-				"        float3 _rtx_env_clean = lerp(env_s, _rtx_unatten, max(_rtx_rt_w, m_flora ? 0.0f : saturate(_rtx_m)));\n"
 				"        float  _rtx_kill = saturate(1.0f + _rtx_m) * (m_flora ? min(_rtx_i, 1.0f) : _rtx_i);\n"
-				"        env_s = _rtx_env_clean * _rtx_kill;\n"
+				"#ifdef RTX_GI_COMBINE\n"
+				"        if (rtx_056.y > 0.5f && _rtx_rough_ok && _rtx_rt_w < 0.999f)\n"
+				"        {\n"
+				"            float _rtx_rcov = 0.0f; float _rtx_ropen = 0.0f;\n"
+				"            float3 _rtx_refl_ddgi = rtx_gi_sample_co(_rtx_rough_wp, vreflectRemap, -v2Pnt, _rtx_rcov, _rtx_ropen);\n"
+				"            float3 _rtx_rt_env = _rtx_refl_ddgi;\n"
+				"            const float3 _rtx_lw = float3(0.2126f, 0.7152f, 0.0722f);\n"
+				"            if (_rtx_rough_has_sharc)\n"
+				"            {\n"
+				"                float _rtx_dir_scale = clamp(dot(_rtx_refl_ddgi, _rtx_lw) / max(dot(_rtx_rough_ddgi_n, _rtx_lw), 1e-4f), 0.25f, 2.5f);\n"
+				"                _rtx_rt_env = lerp(_rtx_refl_ddgi, _rtx_rough_sharc * _rtx_dir_scale, lerp(0.4f, 0.75f, saturate((rough - 0.5f) * 2.0f)));\n"
+				"            }\n"
+				"            float _rtx_ao_s = (!m_hud && rtx_ao.x > 0.5f) ? s_rtx_ao.SampleLevel(smp_linear, _rtx_refl_uv, 0) : 1.0f;\n"
+				"            float _rtx_so = SpecularOcclusion(NdotV, _rtx_ao_s, rough * rough);\n"
+				"            float _rtx_sky_vis = _rtx_ropen * _rtx_so * saturate(dot(_rtx_refl_ddgi, _rtx_lw) / max(dot(_rtx_cube, _rtx_lw) * 0.35f, 1e-3f));\n"
+				"            float _rtx_cube_share = _rtx_sky_vis * (1.0f - saturate((rough - 0.5f) * 1.3f));\n"
+				"            float3 _rtx_rough_env = lerp(_rtx_rt_env * _rtx_so, _rtx_cube * _rtx_so, _rtx_cube_share);\n"
+				"            if (m_flora) _rtx_rough_env *= 0.35f;\n"
+				"            if (m_terrain) _rtx_rough_env *= 0.55f;\n"
+				"            float3 _rtx_fb = lerp(env_s * _rtx_gi_specocc, _rtx_rough_env, _rtx_rcov);\n"
+				"            env_s = lerp(_rtx_fb, _rtx_s.rgb, _rtx_rt_w) * _rtx_kill;\n"
+				"            _rtx_used_rough_rt = true;\n"
+				"        }\n"
+				"        else\n"
+				"#endif\n"
+				"        {\n"
+				"            float3 _rtx_unatten = lerp(_rtx_cube, _rtx_s.rgb, _rtx_rt_w);\n"
+				"            float3 _rtx_env_clean = lerp(env_s, _rtx_unatten, max(_rtx_rt_w, m_flora ? 0.0f : saturate(_rtx_m)));\n"
+				"            env_s = _rtx_env_clean * _rtx_kill;\n"
+				"        }\n"
 				"        _rtx_rtw = _rtx_rt_w;\n"
 				"        _rtx_dbg_refl = _rtx_s.rgb;\n"
 				"    }\n"
 				"#endif\n"
 				"#ifdef RTX_GI_COMBINE\n"
-				"    env_s *= lerp(_rtx_gi_specocc, 1.0f, _rtx_rtw); // RT-traced reflections keep their own light\n"
+				"    if (!_rtx_used_rough_rt) env_s *= lerp(_rtx_gi_specocc, 1.0f, _rtx_rtw); // RT-traced reflections keep their own light\n"
 				"#endif\n"
 				"    ";
 			t.insert(p_brdf, brdf_inj);
@@ -10953,9 +14050,15 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 				"    float3 _rtx_env_raster = env_d;\n"
 				"    float3 _rtx_env_rt = 0.0f;\n"
 				"    float _rtx_gi_specocc = 1.0f;\n"
-				"    if (rtx_gi.x > 0.5f && fmod(rtx_gi_origin1.w, 2.0f) > 0.5f && !m_hud)\n"
+				"    bool   _rtx_rough_ok = false;\n"
+				"    float3 _rtx_rough_wp = 0.0f;\n"
+				"    float3 _rtx_rough_ddgi_n = 0.0f;\n"
+				"    float3 _rtx_rough_sharc = 0.0f;\n"
+				"    bool   _rtx_rough_has_sharc = false;\n"
+				"    if (rtx_gi.x > 0.5f && fmod(rtx_gi_origin1.w, 2.0f) > 0.5f && (!m_hud || rtx_056.x > 0.5f))\n"
 				"    {\n"
 				"        float3 _rtx_wp = mul(m_inv_V, float4(_rtx_viewpos, 1.0f)).xyz;\n"
+				"        if (m_hud) _rtx_wp = eye_position + nw * 0.08f;\n"
 				"        if (m_terrain && length(_rtx_viewpos) < rtx_ao.z)\n"
 				"        {\n"
 				"            float _rtx_toff = 0.25f * (ssfx_terrain_offset.x + ssfx_terrain_offset.y + ssfx_terrain_offset.z + ssfx_terrain_offset.w);\n"
@@ -10967,33 +14070,41 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 				"        // RTX: two-sided alpha-tested meshes (leaf litter and other ground decals, bushes) can write a G-buffer\n"
 				"        // normal that faces away from the camera; probes then returned the irradiance from below the ground (black,\n"
 				"        // with the decal's sharp outline). A visible surface faces the camera, so flip such a normal.\n"
-				"        float3 _rtx_nw = (!m_flora && dot(nw, -v2Pnt) < -0.05f) ? -nw : nw; // not flora: edge-on blades crossed the threshold and flickered\n"
-				"        float _rtx_cov;\n"
-				"        float3 _rtx_irr = rtx_gi_sample_c(_rtx_wp, _rtx_nw, -v2Pnt, _rtx_cov);\n"
-				"        if (m_flora) _rtx_irr = lerp(_rtx_irr, rtx_gi_sample(_rtx_wp, -_rtx_nw, -v2Pnt), 0.15f);\n"
-				"        // RTX: grass and leaves keep part of the raster ambient: its sky cubemap sampled by the blade normal gives\n"
-				"        // the light/dark variation across blades that probes sitting inside the grass cannot (they see the same all round)\n"
-				"        if (m_flora) _rtx_cov *= rtx_refl_extra.y;\n"
-				"        // RTX: keep the baked sky visibility h (per-vertex hemi) that the raster multiplies env_d by: probes 1.5 m\n"
-				"        // apart cannot give the dark depth of grass and undergrowth. Full for flora, rt_gi_hemi share elsewhere.\n"
-				"        // RTX: per-pixel indirect diffuse from the SHaRC cache replaces the probes where it is valid\n"
-				"        float4 _rtx_gp = (rtx_gip.x > 0.5f) ? s_rtx_gip.SampleLevel(smp_linear, _rtx_refl_uv, 0) : 0.0f;\n"
-				"        if (_rtx_gp.a > 0.5f) { _rtx_irr = _rtx_gp.rgb * rtx_gi.y; _rtx_cov = m_flora ? rtx_refl_extra.y : 1.0f; _rtx_ao_gi_scale = lerp(1.0f, rtx_gip.y, _rtx_cov); }\n"
-				"        else _rtx_irr *= lerp(1.0f, vis, m_flora ? 1.0f : rtx_ao.w);\n"
+				"        float3 _rtx_nw = (!m_flora && !m_hud && dot(nw, -v2Pnt) < -0.05f) ? -nw : nw; // not flora: edge-on blades crossed the threshold and flickered\n"
+        "        float _rtx_cov = 0.0f;\n"
+        "        float3 _rtx_irr = m_hud ? 0.0f : rtx_gi_sample_c(_rtx_wp, _rtx_nw, -v2Pnt, _rtx_cov);\n"
+        "        _rtx_rough_ok = true; _rtx_rough_wp = _rtx_wp;\n"
+        "        _rtx_rough_ddgi_n = m_hud ? rtx_gi_sample(_rtx_wp, _rtx_nw, -v2Pnt) : _rtx_irr;\n"
+        "        if (m_flora) _rtx_irr = lerp(_rtx_irr, rtx_gi_sample(_rtx_wp, -_rtx_nw, -v2Pnt), 0.15f);\n"
+        "        // RTX: grass and leaves keep part of the raster ambient: its sky cubemap sampled by the blade normal gives\n"
+        "        // the light/dark variation across blades that probes sitting inside the grass cannot (they see the same all round)\n"
+        "        float _rtx_fcov = (rtx_056.z > 0.5f) ? 1.0f : rtx_refl_extra.y;\n"
+        "        if (m_flora) _rtx_cov *= _rtx_fcov;\n"
+        "        // RTX: keep the baked sky visibility h (per-vertex hemi) that the raster multiplies env_d by: probes 1.5 m\n"
+        "        // apart cannot give the dark depth of grass and undergrowth. Full for flora, rt_gi_hemi share elsewhere.\n"
+        "        // RTX: per-pixel indirect diffuse from the SHaRC cache replaces the probes where it is valid\n"
+        "        float4 _rtx_gp = (rtx_gip.x > 0.5f && !m_hud) ? s_rtx_gip.SampleLevel(smp_linear, _rtx_refl_uv, 0) : 0.0f;\n"
+        "        float4 _rtx_hg = (m_hud && rtx_056.x > 0.5f) ? s_rtx_hud_gi.SampleLevel(smp_linear, _rtx_refl_uv, 0) : 0.0f;\n"
+        "        if (m_hud) { if (_rtx_hg.a > 0.5f) { _rtx_irr = _rtx_hg.rgb; _rtx_cov = 1.0f; _rtx_rough_has_sharc = true; _rtx_rough_sharc = _rtx_hg.rgb; } else { _rtx_irr = _rtx_rough_ddgi_n; _rtx_cov = 1.0f; } }\n"
+        "        else if (_rtx_gp.a > 0.5f) { _rtx_irr = _rtx_gp.rgb * rtx_gi.y; _rtx_cov = m_flora ? _rtx_fcov : 1.0f; _rtx_ao_gi_scale = lerp(1.0f, rtx_gip.y, _rtx_cov); _rtx_rough_has_sharc = true; _rtx_rough_sharc = _rtx_irr; }\n"
+        "        else if (!m_flora || rtx_056.z < 0.5f) _rtx_irr *= lerp(1.0f, vis, m_flora ? 1.0f : rtx_ao.w);\n"
 				"        // RTX: artistic knobs. rt_gi_flora_shade darkens the RT indirect light\n"
 				"        // on grass and leaves by the baked sky visibility (vis^k), the self-shadowing the raster AO gives undergrowth.\n"
 				"        // rt_gi_contrast spreads RT indirect light around the open-sky irradiance (L' = Lsky * (L/Lsky)^c): shade gets\n"
 				"        // darker, open ground keeps its light; sun, sky, fog and reflections are not touched.\n"
-				"        if (m_flora && rtx_refl_extra.z > 0.0f) _rtx_irr *= pow(saturate(vis), rtx_refl_extra.z);\n"
+				"        if (m_flora && rtx_refl_extra.z > 0.0f && rtx_056.z < 0.5f) _rtx_irr *= pow(saturate(vis), rtx_refl_extra.z);\n"
 				"        if (abs(rtx_refl_extra.w - 1.0f) > 1e-3f)\n"
 				"        {\n"
-				"            float3 _rtx_up = SRGBToLinear(lerp(env_s0.SampleLevel(smp_base, float3(0.001f, 1.0f, 0.001f), CUBE_MIPS).rgb,\n"
-				"                                                env_s1.SampleLevel(smp_base, float3(0.001f, 1.0f, 0.001f), CUBE_MIPS).rgb, env_color.w)) * env_col_lin + amb_col_lin;\n"
+				"            float3 _rtx_up = (rtx_056.z > 0.5f)\n"
+				"                ? s_rtx_sky_up.Load(int3(0, 0, 0)).rgb\n"
+				"                : (SRGBToLinear(lerp(env_s0.SampleLevel(smp_base, float3(0.001f, 1.0f, 0.001f), CUBE_MIPS).rgb,\n"
+				"                                     env_s1.SampleLevel(smp_base, float3(0.001f, 1.0f, 0.001f), CUBE_MIPS).rgb, env_color.w)) * env_col_lin + amb_col_lin);\n"
 				"            const float3 _rtx_lw = float3(0.2126f, 0.7152f, 0.0722f);\n"
 				"            float _rtx_t = dot(_rtx_irr, _rtx_lw) / max(dot(_rtx_up, _rtx_lw), 1e-5f);\n"
 				"            _rtx_irr *= min(pow(max(_rtx_t, 1e-4f), rtx_refl_extra.w - 1.0f), 4.0f);\n"
 				"        }\n"
-				"        env_d = lerp(_rtx_env_raster, _rtx_irr + amb_col_lin * ((_rtx_gp.a > 0.5f && rtx_gip.z > 0.5f) ? 0.0f : rtx_gi_origin0.w), _rtx_cov); // flat fill only on fallbacks\n"
+				"        bool _rtx_no_flat = m_hud ? (_rtx_hg.a > 0.5f && rtx_gip.x > 0.5f && rtx_gip.z > 0.5f) : (_rtx_gp.a > 0.5f && rtx_gip.z > 0.5f);\n"
+				"        env_d = lerp(_rtx_env_raster, _rtx_irr + amb_col_lin * (_rtx_no_flat ? 0.0f : rtx_gi_origin0.w), _rtx_cov); // flat fill only on fallbacks\n"
 				"        _rtx_env_rt = env_d;\n"
 				"        // RTX: how much darker the probes find this spot than the raster ambient; dims the sky-cubemap specular\n"
 				"        // below, which otherwise makes rough walls and ceilings in rooms glow with sky at grazing angles (far surfaces)\n"
@@ -11006,6 +14117,10 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 		{
 			const xr_string mat_inj =
 				"#ifdef RTX_REFL_COMBINE\n"
+				"#ifdef RTX_MAT_DECL\n"
+				"    float4 _rtx_mat = rtx_mat_read();\n"
+				"    if (_rtx_mat.w > .5f && !m_flora) { if (!m_hud || _rtx_mat.w > 1.5f) rough = _rtx_mat.x; surf_metal = _rtx_mat.y; { float3 _mf=apply_metal_f0(albedo); float _ml=max(dot(_mf,float3(.2126f,.7152f,.0722f)),1e-4f); float _mt=max(_ml,_rtx_metal_bright); _mf=lerp(_mf*(_mt/_ml),_mt.xxx,saturate((_mt-_ml)/_mt)*.35f); _mf/=max(max(_mf.r,max(_mf.g,_mf.b)),1.f); specular=lerp(_rtx_mat.z>=0.f?_rtx_mat.z.xxx:specular,_mf,_rtx_mat.y); } }\n"
+				"#endif\n"
 				"    bool  _rtx_on     = (rtx_refl.x > 0.5f);\n"
 				"    bool  _rtx_is_hud = m_hud || (_rtx_refl_hud_mv > 0.5f);\n"
 				"    float _rtx_sm     = _rtx_is_hud ? rtx_refl_wpn.x : rtx_refl.y;\n"
@@ -11212,7 +14327,8 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 		const char* k_col = "L.rgb + hdiffuse.rgb;";
 		const size_t pc = text.find(k_col);
 		if (pc != xr_string::npos)
-			text.insert(pc + strlen(k_col), "\n\tif (rtx_gi_origin1.w > 1.5f) color = hdiffuse.rgb;\n");
+			text.insert(pc + strlen(k_col), "\n\tif (rtx_gi_origin1.w > 1.5f) color = hdiffuse.rgb;\n"
+			                                 "\tif (rtx_ls1.z > 0.5f) color = (rtx_ls1.z < 1.5f) ? L.rgb : hdiffuse.rgb; // studio views\n");
 	}
 
 	// Inject _rtx_apply_refl_debug helper right before main(...) and call it before every `return o;`
@@ -11236,8 +14352,71 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 				"        }\n"
 				"    }\n"
 				"}\n";
+			// RTX: lighting studio grading in place of GAMMA's tonemap() (same result at the default settings)
+			const xr_string ls_fn =
+				"float3 _rtx_ls_agx(float3 v) {\n"
+				"    const float3x3 m = float3x3(0.842479062253094f, 0.0423282422610123f, 0.0423756549057051f, 0.0784335999999992f, 0.878468636469772f, 0.0784336f, 0.0792237451477643f, 0.0791661274605434f, 0.879142973793104f);\n"
+				"    const float3x3 mi = float3x3(1.19687900512017f, -0.0528968517574562f, -0.0529716355144438f, -0.0980208811401368f, 1.15190312990417f, -0.0980434501171241f, -0.0990297440797205f, -0.0989611768448433f, 1.15107367264116f);\n"
+				"    const float lo = -12.47393f, hi = 4.026069f;\n"
+				"    v = mul(max(v, 1e-10f), m);\n"
+				"    v = saturate((clamp(log2(v), lo, hi) - lo) / (hi - lo));\n"
+				"    float3 v2 = v * v, v4 = v2 * v2;\n"
+				"    v = 15.5f * v4 * v2 - 40.14f * v4 * v + 31.96f * v4 - 6.868f * v2 * v + 0.4298f * v2 + 0.1191f * v - 0.00232f;\n"
+				"    v = mul(v, mi);\n"
+				"    return pow(saturate(v), 2.2f);\n"
+				"}\n"
+				"float3 _rtx_ls_neutral(float3 c) {\n"
+				"    const float sc = 0.76f, ds = 0.15f;\n"
+				"    float x = min(c.r, min(c.g, c.b));\n"
+				"    float off = (x < 0.08f) ? x - 6.25f * x * x : 0.04f;\n"
+				"    c -= off;\n"
+				"    float peak = max(c.r, max(c.g, c.b));\n"
+				"    if (peak < sc) return c;\n"
+				"    float d = 1.0f - sc;\n"
+				"    float np = 1.0f - d * d / (peak + d - sc);\n"
+				"    c *= np / peak;\n"
+				"    float g = 1.0f - 1.0f / (ds * (peak - np) + 1.0f);\n"
+				"    return lerp(c, np.xxx, g);\n"
+				"}\n"
+				"float _rtx_ls_curve(float x) {\n"
+				"    float cy[8] = { rtx_ls_c0.x, rtx_ls_c0.y, rtx_ls_c0.z, rtx_ls_c0.w, rtx_ls_c1.x, rtx_ls_c1.y, rtx_ls_c1.z, rtx_ls_c1.w };\n"
+				"    float s = saturate(x) * 7.0f;\n"
+				"    int i = min(int(s), 6);\n"
+				"    float t = s - float(i);\n"
+				"    float p0 = cy[max(i - 1, 0)], p1 = cy[i], p2 = cy[i + 1], p3 = cy[min(i + 2, 7)];\n"
+				"    if (i == 0) p0 = 2.0f * p1 - p2;\n"
+				"    if (i == 6) p3 = 2.0f * p2 - p1;\n"
+				"    float t2 = t * t, t3 = t2 * t;\n"
+				"    return saturate(0.5f * (2.0f * p1 + (p2 - p0) * t + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 + (3.0f * p1 - p0 - 3.0f * p2 + p3) * t3));\n"
+				"}\n"
+				"void _rtx_ls_tonemap(out float4 low, out float4 high, float3 rgb, float scale) {\n"
+				"    if (rtx_ls0.x < 0.5f) { tonemap(low, high, rgb, scale); return; }\n"
+				"    float3 lin = SRGBToLinear(rgb) * scale;\n"
+				"    high = float4(LinearTosRGB(lin) / def_hdr, 0);\n"
+				"    lin *= exp2(rtx_ls0.y) * rtx_ls_wb.rgb;\n"
+				"    if (abs(rtx_ls1.x - 1.0f) > 1e-3f) lin = 0.18f * pow(max(lin, 0.0f) / 0.18f, rtx_ls1.x);\n"
+				"    float Y = dot(lin, float3(0.2126f, 0.7152f, 0.0722f));\n"
+				"    lin = max(lerp(Y.xxx, lin, rtx_ls1.y), 0.0f);\n"
+				"    float3 m;\n"
+				"    if (rtx_ls0.z < 0.5f) { m = lin / (lin + 1.0f); m /= rtx_ls0.w / (rtx_ls0.w + 1.0f); }\n"
+				"    else if (rtx_ls0.z < 1.5f) m = _rtx_ls_agx(lin);\n"
+				"    else m = _rtx_ls_neutral(lin);\n"
+				"    float3 d = saturate(LinearTosRGB(saturate(m)));\n"
+				"    d = float3(_rtx_ls_curve(d.r), _rtx_ls_curve(d.g), _rtx_ls_curve(d.b));\n"
+				"    low = float4(d, 0);\n"
+				"}\n";
 			text.insert(helper_pos, dbg_fn);
-			for (size_t rp = helper_pos + dbg_fn.size();;)
+			text.insert(helper_pos, ls_fn);
+			for (size_t rp = helper_pos + ls_fn.size() + dbg_fn.size();;)
+			{
+				const char* k_tm = "tonemap(o.low, o.high, color, tm_scale);";
+				const size_t hit = text.find(k_tm, rp);
+				if (hit == xr_string::npos)
+					break;
+				text.replace(hit, strlen(k_tm), "_rtx_ls_tonemap(o.low, o.high, color, tm_scale);");
+				rp = hit + 10;
+			}
+			for (size_t rp = helper_pos + ls_fn.size() + dbg_fn.size();;)
 			{
 				const size_t hit = text.find("return o;", rp);
 				if (hit == xr_string::npos)
@@ -11256,6 +14435,14 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 	      "#define RTX_AO_COMBINE 1\n"
 	      "Texture2D<float> s_rtx_ao;\n"
 	      "Texture2D<float4> s_rtx_gip;\n"
+	      "Texture2D<float4> s_rtx_hud_gi;\n"
+	      "Texture2D<float4> s_rtx_sky_up;\n"
+	      "uniform float4 rtx_056; // x: hud_gi active, y: rough refl RT, z: honest flora RT\n"
+	      "uniform float4 rtx_ls0; // x on, y EV, z tonemapper, w GAMMA white point\n"
+	      "uniform float4 rtx_ls1; // x contrast, y saturation, z view\n"
+	      "uniform float4 rtx_ls_wb; // white balance gains\n"
+	      "uniform float4 rtx_ls_c0; // display curve y at x = 0..3/7\n"
+	      "uniform float4 rtx_ls_c1; // display curve y at x = 4/7..1\n"
 	      "uniform float4 rtx_gip; // x: per-pixel SHaRC GI active, y: rt_ao_gi\n"
 	      "uniform float4 rtx_ao;         // x: active (>0.5), y: terrain push (m), z: terrain high dist (m), w: rt_gi_hemi\n"
 	      "uniform float4 ssfx_terrain_offset;\n"
@@ -11293,13 +14480,13 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 	      "    float3 he = (float3(dims - 1) * 0.5f - 1.0f) * sp; float3 e = (he - abs(wp - eye_position)) / max(sp, 0.1f);\n"
 	      "    return saturate(min(e.x, min(e.y, e.z)));\n"
 	      "}\n"
-	      "float3 _rtx_gi_cascade(float3 wp, float3 bp, float3 wn, int3 orig, int3 dims, uint base_p, float sp, out float out_w) {\n"
-	      "    out_w = 0.0f;\n"
+	      "float3 _rtx_gi_cascade(float3 wp, float3 bp, float3 wn, int3 orig, int3 dims, uint base_p, float sp, out float out_w, out float out_open) {\n"
+	      "    out_w = 0.0f; out_open = 0.0f;\n"
 	      "    int3 min_c = orig - dims / 2;\n"
 	      "    float3 rel = bp / sp - float3(min_c);\n"
 	      "    int3 bc = clamp(int3(floor(rel)), int3(0, 0, 0), dims - int3(2, 2, 2));\n"
 	      "    float3 alpha = saturate(rel - float3(bc));\n"
-	      "    float3 sum_i = 0.0f; float sum_w = 0.0f; float3 fb_i = 0.0f; float fb_w = 0.0f; float conf = 0.0f;\n"
+	      "    float3 sum_i = 0.0f; float sum_w = 0.0f; float3 fb_i = 0.0f; float fb_w = 0.0f; float conf = 0.0f; float sum_o = 0.0f; float fb_o = 0.0f;\n"
 	      "    [unroll] for (uint ci = 0u; ci < 8u; ++ci) {\n"
 	      "        int3 off = int3(int(ci & 1u), int((ci >> 1) & 1u), int((ci >> 2) & 1u));\n"
 	      "        int3 wc = min_c + bc + off;\n"
@@ -11320,34 +14507,35 @@ bool patch_combine_shader(LPCSTR file, LPCSTR data, u32 size, xr_string& patched
 	      "        w = max(w, 1e-6f); if (w < 0.2f) w *= (w * w) / 0.04f;\n"
 	      "        w *= live;\n"
 	      "        float3 ie = _rtx_gi_dec_half(s_rtx_gi_irr.SampleLevel(smp_linear, _rtx_gi_uv(pid, wn, 8u), 0).rgb);\n"
-	      "        if (tw > 0.0f) { fb_i += ie * tw; fb_w += tw; }\n"
+	      "        float m_open = s_rtx_gi_dist.SampleLevel(smp_linear, _rtx_gi_uv(pid, wn, 16u), 0).x;\n"
+	      "        float op = smoothstep(sp * 0.85f, sp * 2.25f, m_open);\n"
+	      "        if (tw > 0.0f) { fb_i += ie * tw; fb_o += op * tw; fb_w += tw; }\n"
 	      "        float fw = w * tw;\n"
-	      "        if (fw > 1e-6f) { sum_i += ie * fw; sum_w += fw; }\n"
+	      "        if (fw > 1e-6f) { sum_i += ie * fw; sum_o += op * fw; sum_w += fw; }\n"
 	      "    }\n"
 	      "    float tot_w = sum_w + fb_w * 1e-4f; if (tot_w <= 1e-8f) return 0.0f;\n"
-	      "    out_w = conf; float3 g2 = (sum_i + fb_i * 1e-4f) / tot_w; return g2 * g2;\n"
+	      "    out_w = conf; out_open = (sum_o + fb_o * 1e-4f) / tot_w; float3 g2 = (sum_i + fb_i * 1e-4f) / tot_w; return g2 * g2;\n"
 	      "}\n"
 	      "// cov: 1 inside the probe volume, fading to 0 at its outer border (callers blend to the raster ambient there)\n"
-	      "float3 rtx_gi_sample_c(float3 wp, float3 wn, float3 vd, out float cov) {\n"
+	      "float3 rtx_gi_sample_co(float3 wp, float3 wn, float3 vd, out float cov, out float open_vis) {\n"
 	      "    int3 d0 = int3(16, 9, 16); int3 d1 = int3(16, 8, 16);\n"
 	      "    int3 o0 = int3(round(rtx_gi_origin0.xyz)); int3 o1 = int3(round(rtx_gi_origin1.xyz));\n"
 	      "    float s0 = rtx_gi.z; float s1 = rtx_gi.w;\n"
 	      "    float b0 = _rtx_gi_blend(wp, d0, s0);\n"
 	      "    float b1 = _rtx_gi_blend(wp, d1, s1);\n"
 	      "    float3 bdir = wn * 0.2f + vd * 0.8f; float bias0 = 0.225f * s0; float bias1 = 0.225f * s1; // Majercik et al. 2021: (0.2N+0.8V)*0.75*spacing*0.3\n"
-	      "    // RTX: a cascade counts by its coverage times the trilinear share of live probes in the cage (continuous in\n"
-	      "    // space). Before, a cage whose 8 probes were all off returned black inside the fine cascade, and the hard switch to\n"
-	      "    // the coarse cascade elsewhere gave cell-sized squares; now such cells fade to the coarse cascade, then to raster.\n"
-	      "    float w0 = 0.0f; float3 irr0 = 0.0f; float w1 = 0.0f; float3 irr1 = 0.0f;\n"
-	      "    if (b0 > 0.0f) irr0 = _rtx_gi_cascade(wp, wp + bdir * bias0, wn, o0, d0, 0u, s0, w0);\n"
+	      "    float w0 = 0.0f, op0 = 0.0f; float3 irr0 = 0.0f; float w1 = 0.0f, op1 = 0.0f; float3 irr1 = 0.0f;\n"
+	      "    if (b0 > 0.0f) irr0 = _rtx_gi_cascade(wp, wp + bdir * bias0, wn, o0, d0, 0u, s0, w0, op0);\n"
 	      "    float c0 = b0 * smoothstep(0.15f, 0.6f, w0);\n"
-	      "    if (c0 >= 0.999f) { cov = 1.0f; return irr0 * rtx_gi.y; }\n"
-	      "    if (b1 > 0.0f) irr1 = _rtx_gi_cascade(wp, wp + bdir * bias1, wn, o1, d1, 2304u, s1, w1);\n"
+	      "    if (c0 >= 0.999f) { cov = 1.0f; open_vis = op0; return irr0 * rtx_gi.y; }\n"
+	      "    if (b1 > 0.0f) irr1 = _rtx_gi_cascade(wp, wp + bdir * bias1, wn, o1, d1, 2304u, s1, w1, op1);\n"
 	      "    float c1 = b1 * smoothstep(0.15f, 0.6f, w1);\n"
 	      "    cov = c0 + (1.0f - c0) * c1;\n"
-	      "    if (cov <= 1e-4f) return 0.0f;\n"
+	      "    if (cov <= 1e-4f) { open_vis = 0.0f; return 0.0f; }\n"
+	      "    open_vis = (op0 * c0 + op1 * ((1.0f - c0) * c1)) / cov;\n"
 	      "    return (irr0 * c0 + irr1 * ((1.0f - c0) * c1)) / cov * rtx_gi.y;\n"
 	      "}\n"
+	      "float3 rtx_gi_sample_c(float3 wp, float3 wn, float3 vd, out float cov) { float o; return rtx_gi_sample_co(wp, wn, vd, cov, o); }\n"
 	      "float3 rtx_gi_sample(float3 wp, float3 wn, float3 vd) { float c; return rtx_gi_sample_c(wp, wn, vd, c); }\n"
 	      "float _rtx_eval_ao(float2 uv, float hud_mask, float raster_ao) {\n"
 	      "    if (rtx_ao.x <= 0.5f) return raster_ao;\n"
@@ -11377,6 +14565,7 @@ void level_loaded()
 	s_refl_hist_reset = true;
 	s_ao_hist_reset = true;
 	s_gip_reset = true;
+	s_restir_reset = true;
 	s_sharc_clear = true;
 	reset_light_slots();
 }
@@ -11389,6 +14578,7 @@ void level_unload()
 	s_sun_hist_reset = true;
 	s_refl_hist_reset = true;
 	s_ao_hist_reset = true;
+	s_restir_reset = true;
 	reset_light_slots();
 }
 
@@ -11452,13 +14642,22 @@ void reload_shaders()
 	s_fog_failed = false;
 	safe_release(s_fl_pso);
 	s_fl_failed = false;
+	safe_release(s_pl_pso); s_pl_failed = false;
 	safe_release(s_fn_pso); s_fn_failed = false;
 	s_fl_last_frame = 0;
 	s_vol_reset = true;
 	safe_release(s_su_pso); safe_release(s_sr_pso); safe_release(s_gp_pso); safe_release(s_gt_pso); safe_release(s_gs_pso);
 	s_su_failed = s_sr_failed = s_gp_failed = s_gt_failed = s_gs_failed = false;
-	safe_release(s_gn_pso); safe_release(s_go_pso); safe_release(s_gro_pso); safe_release(s_rrg_pso); safe_release(s_ph_pso);
+	safe_release(s_gn_pso); safe_release(s_go_pso); safe_release(s_gro_pso); safe_release(s_rrg_pso); safe_release(s_ph_pso); safe_release(s_mat_pso); s_mat_failed = false;
 	s_gn_failed = s_go_failed = s_gro_failed = s_rrg_failed = s_ph_failed = false;
+	safe_release(s_hgi_pso); s_hgi_failed = false; s_hud_gi_reset = true;
+	safe_release(s_sky_up_pso); s_sky_up_failed = false; s_sky_up_ready = false;
+	safe_release(s_rain_pso); s_rain_failed = false; s_rain_reset = true;
+	safe_release(s_lg_count_pso); safe_release(s_lg_scan_pso); safe_release(s_lg_fill_pso);
+	s_lg_count_failed = s_lg_scan_failed = s_lg_fill_failed = false;
+	safe_release(s_restir_temp_pso); safe_release(s_restir_spat_pso); safe_release(s_restir_shade_pso); safe_release(s_restir_denoise_pso);
+	s_restir_temp_fail = s_restir_spat_fail = s_restir_shade_fail = s_restir_denoise_fail = false;
+	s_restir_reset = true;
 #ifdef XR_NRD_SDK
 	s_rb.failed = false; // retry REBLUR after a reload
 	s_fog_rb.failed = false; s_fog_rb.have_prev = false;
@@ -11470,8 +14669,15 @@ void reload_shaders()
 	Msg("* RTX: shaders will be compiled again");
 }
 
+void mat_dump() { mat_log(true); xrLogger::FlushLog(); }
+void mat_reload() { s_mat_loaded = false; rebuild(); Msg("* RTX: materials reload queued with scene rebuild (rt_materials.ltx and the player's rt_materials_user.ltx)"); }
+
 void stats()
 {
+	mat_log(false);
+	std::vector<GeomInfo> dynamic_materials;
+	for (const auto& entry : s_scene.vis_mat_cache) dynamic_materials.push_back(entry.second.gi);
+	mat_log_dynamic(dynamic_materials);
 	log_dyn_stats();
 	log_water_stats();
 	log_light_stats();
@@ -11486,10 +14692,16 @@ void release()
 	s_scene.release();
 	release_output();
 	release_blend();
+	release_restir();
 	release_sun_mask();
 	release_sun_soft();
 	release_refl_all();
 	release_ao_all();
+	gip_release_tex(s_mark_tex); for (auto& rb : s_pick_rb) safe_release(rb); s_mark_state = 0; s_edit_state = 0; // RTX
+	gip_release_tex(s_hist_tex); for (auto& rb : s_hist_rb) safe_release(rb); // RTX
+	if (s_preview_texture._get()) s_preview_texture->surface_set(nullptr);
+	s_preview_texture = nullptr;
+	gip_release_tex(s_preview); safe_release(s_preview_pso); s_preview_failed = false; // RTX
 	release_vol_all();
 	release_fog_all();
 	release_gip_all();
@@ -11533,6 +14745,9 @@ void release()
 	safe_release(s_gi_trace_pso);
 	safe_release(s_gi_irr_pso);
 	safe_release(s_gi_dist_pso);
+	safe_release(s_hgi_pso);
+	safe_release(s_sky_up_pso);
+	safe_release(s_rain_pso);
 	safe_release(s_root);
 	safe_release(s_skin_root);
 	safe_release(s_wind_root);
@@ -11890,6 +15105,32 @@ void gi_frame(CRenderTarget* t)
 	const u32 v9_w = s_w, v9_h = s_h;
 	const UINT stat_pitch = s_gi_stat_pitch;
 
+	bool do_sky_up = false;
+	ID3D12PipelineState* pso_sky_up = nullptr;
+	dx12::Resource* sky_up_res = nullptr;
+	D3D12_GPU_DESCRIPTOR_HANDLE sky_up_uav_tbl = {};
+	std::array<float, kConstants> sky_up_c = {};
+	if (ps_rtx_gi_flora_rt && create_pipeline(L"rt_sky_up.hlsl", s_sky_up_pso, s_sky_up_failed))
+	{
+		if (!s_sky_up_out.tex)
+		{
+			if (gip_make(s_sky_up_out, 1, 1, DXGI_FORMAT_R16G16B16A16_FLOAT))
+			{
+				s_sky_up_tex = DEV->_CreateTexture("$user$rtx_sky_up");
+				s_sky_up_tex->surface_set(s_sky_up_out.tex);
+			}
+		}
+		if (s_sky_up_out.tex)
+		{
+			do_sky_up = true;
+			pso_sky_up = s_sky_up_pso;
+			sky_up_res = s_sky_up_out.tex;
+			sky_up_uav_tbl = s_sky_up_out.uav_tbl_gpu;
+			u32* scu = reinterpret_cast<u32*>(sky_up_c.data());
+			scu[30] = s_sky_up_out.uav.index;
+		}
+	}
+
 	RCache.OnFrameEnd();
 	HW.pContext->ExecuteNative([=](dx12::Context::NativeRecorder& r) {
 		for (const Read& rd : reads)
@@ -11973,10 +15214,27 @@ void gi_frame(CRenderTarget* t)
 		{
 			r.List();
 		}
+		if (do_sky_up)
+		{
+			r.Transition(sky_up_res, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			l = r.List();
+			l->SetDescriptorHeaps(1, &heap);
+			l->SetComputeRootSignature(root);
+			l->SetPipelineState(pso_sky_up);
+			l->SetComputeRoot32BitConstants(0, kConstants, sky_up_c.data(), 0);
+			l->SetComputeRootShaderResourceView(1, tlas->GetGPUVirtualAddress());
+			l->SetComputeRootDescriptorTable(2, sky_up_uav_tbl);
+			l->SetComputeRootDescriptorTable(3, pos_srv);
+			l->SetComputeRootShaderResourceView(4, geoms);
+			if (env_cb) l->SetComputeRootConstantBufferView(5, env_cb);
+			l->Dispatch(1, 1, 1);
+			r.Transition(sky_up_res, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		}
 	});
 	RCache.OnFrameEnd();
 
 	s_gi_active = true;
+	s_sky_up_ready = do_sky_up;
 	s_gi_screen9_ready = do_view9;
 	s_dyn_stats.gi_probes_total = kGITotalProbes;
 	s_dyn_stats.gi_batch = batch_count;
@@ -12001,6 +15259,79 @@ void set_gi_combine_constants()
 	RCache.set_c("rtx_refl_extra", ps_rtx_refl_max_roughness, ps_rtx_gi_flora, ps_rtx_gi_flora_shade, ps_rtx_gi_contrast);
 	RCache.set_c("rtx_gip", gip_active() ? 1.f : 0.f, ps_rtx_ao_gi, (ps_rtx_gi_shade & 1) ? 1.f : 0.f, 0.f);
 	RCache.set_c("rtx_ao", ao_active() ? 1.f : 0.f, compute_terrain_depth_push(), compute_terrain_high_dist(), ps_rtx_gi_hemi);
+	{
+		// RTX: lighting studio
+		const float t = ps_rtx_ls_temp * 0.12f, g = ps_rtx_ls_tint * 0.08f;
+		const float wr = 1.f + t, wg = 1.f - g, wbb = 1.f - t;
+		const float wl = 0.2126f * wr + 0.7152f * wg + 0.0722f * wbb;
+		RCache.set_c("rtx_ls0", ps_rtx_ls ? 1.f : 0.f, ps_rtx_ls_ev, float(ps_rtx_ls_tm), _max(ps_rtx_ls_white, 1.f));
+		RCache.set_c("rtx_ls1", ps_rtx_ls_contrast, ps_rtx_ls_sat, float(ps_rtx_ls_view), 0.f);
+		RCache.set_c("rtx_ls_wb", wr / wl, wg / wl, wbb / wl, 0.f);
+		RCache.set_c("rtx_ls_c0", ps_rtx_ls_curve[0], ps_rtx_ls_curve[1], ps_rtx_ls_curve[2], ps_rtx_ls_curve[3]);
+		RCache.set_c("rtx_ls_c1", ps_rtx_ls_curve[4], ps_rtx_ls_curve[5], ps_rtx_ls_curve[6], ps_rtx_ls_curve[7]);
+	}
+	RCache.set_c("rtx_056", hud_gi_active() ? 1.f : 0.f, (ps_rtx_refl_rough_rt && gi_active()) ? 1.f : 0.f, (ps_rtx_gi_flora_rt && gi_active() && s_sky_up_ready) ? 1.f : 0.f, 0.f);
+}
+
+void particle_frame_constants(Fvector4& out_vol, Fvector4& out_sun, Fvector4& out_sun_dir, Fvector4& out_sky,
+                              Fvector4& out_gi, Fvector4& out_gi0, Fvector4& out_gi1)
+{
+	static u32 s_cached_frame = u32(-1);
+	static Fvector4 s_v[7];
+	if (s_cached_frame != Device.dwFrame)
+	{
+		s_cached_frame = Device.dwFrame;
+		CRT* pos = RImplementation.Target ? RImplementation.Target->rt_Position._get() : nullptr;
+		const float w = _max(pos ? float(pos->dwWidth) : float(Device.dwWidth), 1.f);
+		const float h = _max(pos ? float(pos->dwHeight) : float(Device.dwHeight), 1.f);
+		const bool vol_on = ps_rtx_enable && s_vol_active;
+		s_v[0].set(vol_on ? 1.f : 0.f, ps_rtx_fog_phase_g, 1.f / w, 1.f / h);
+
+		light* sun_light = (light*)RImplementation.Lights.sun_adapted._get();
+		if (sun_light)
+		{
+			s_v[1].set(srgb_to_linear_ch(sun_light->color.r),
+			           srgb_to_linear_ch(sun_light->color.g),
+			           srgb_to_linear_ch(sun_light->color.b), ps_rtx_particles_debug ? 1.f : 0.f);
+			Fvector to_sun = sun_light->direction;
+			to_sun.invert().normalize_safe();
+			s_v[2].set(to_sun.x, to_sun.y, to_sun.z, ps_rtx_fog_torch);
+		}
+		else
+		{
+			s_v[1].set(0.f, 0.f, 0.f, 0.f);
+			s_v[2].set(0.f, 1.f, 0.f, ps_rtx_fog_torch);
+		}
+
+		Fvector sky_amb = { 0.f, 0.f, 0.f };
+		if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+		{
+			CEnvDescriptorMixer& envdesc = *g_pGamePersistent->Environment().CurrentEnv;
+			const float lh = ps_r2_sun_lumscale_hemi;
+			const float la = ps_r2_sun_lumscale_amb + g_pGamePersistent->nv_shader_data.lum_factor;
+			const float ex = (envdesc.hemi_color.x * 2.f + EPS) * 2.f * lh;
+			const float ey = (envdesc.hemi_color.y * 2.f + EPS) * 2.f * lh;
+			const float ez = (envdesc.hemi_color.z * 2.f + EPS) * 2.f * lh;
+			const float minamb = 0.001f;
+			sky_amb.x = ex * 0.25f + srgb_to_linear_ch(_max(envdesc.ambient.x * 2.f, minamb) * la);
+			sky_amb.y = ey * 0.25f + srgb_to_linear_ch(_max(envdesc.ambient.y * 2.f, minamb) * la);
+			sky_amb.z = ez * 0.25f + srgb_to_linear_ch(_max(envdesc.ambient.z * 2.f, minamb) * la);
+		}
+		s_v[3].set(sky_amb.x, sky_amb.y, sky_amb.z, (ps_rtx_enable && ps_rtx_fog && fog_active()) ? 1.f : 0.f);
+
+		const float sp0 = _max(ps_rtx_gi_spacing, 0.5f);
+		const float sp1 = sp0 * 3.5f;
+		s_v[4].set((ps_rtx_enable && gi_active()) ? 1.f : 0.f, ps_rtx_gi_intensity, sp0, sp1);
+		s_v[5].set(float(s_gi_origin[0].x), float(s_gi_origin[0].y), float(s_gi_origin[0].z), 0.f);
+		s_v[6].set(float(s_gi_origin[1].x), float(s_gi_origin[1].y), float(s_gi_origin[1].z), 0.f);
+	}
+	out_vol = s_v[0];
+	out_sun = s_v[1];
+	out_sun_dir = s_v[2];
+	out_sky = s_v[3];
+	out_gi = s_v[4];
+	out_gi0 = s_v[5];
+	out_gi1 = s_v[6];
 }
 
 void frame(CRenderTarget* t)
@@ -12186,6 +15517,11 @@ void frame(CRenderTarget*) {}
 void hud_begin() {}
 void hud_add(dxRender_Visual*, const Fmatrix*) {}
 void scene_update(CRenderTarget*) {}
+void prepare_lights() {}
+bool restir_di(CRenderTarget*) { return false; }
+void restir_apply(CRenderTarget*) {}
+bool restir_active() { return false; }
+bool light_covered_by_restir(light*) { return false; }
 void sun_shadows(CRenderTarget*) {}
 void gi_frame(CRenderTarget*) {}
 bool gi_active() { return false; }
@@ -12195,6 +15531,8 @@ bool sun_sigma_active() { return false; }
 bool patch_sun_shader(LPCSTR, LPCSTR, u32, xr_string&) { return false; }
 bool sun_will_run() { return false; }
 bool lights_will_run() { return false; }
+bool ao_will_run() { return false; }
+bool gi_will_run() { return false; }
 bool refl_will_run() { return false; }
 bool refl_active() { return false; }
 bool reflections(CRenderTarget*) { return false; }
@@ -12214,15 +15552,36 @@ bool ao(CRenderTarget*) { return false; }
 bool gip(CRenderTarget*) { return false; }
 bool rr_guides(CRenderTarget*) { return false; }
 bool primary_hits(CRenderTarget*) { return false; }
+void mat_mark() {}
+void mat_edit(LPCSTR) {}
+LPCSTR mat_mark_last() { return ""; }
+bool materials(CRenderTarget*) { return false; }
+bool material_active() { return false; }
+Fvector4 material_constants() { Fvector4 c; c.set(0,0,0,0); return c; }
+bool patch_material_shader(LPCSTR,LPCSTR,u32,xr_string&) { return false; }
+LPCSTR shader_patch_stamp() { return ""; }
 bool rr_get_guides(ID3DResource*& a, ID3DResource*& b, ID3DResource*& c) { a = b = c = nullptr; return false; }
 bool gip_active() { return false; }
+bool hud_gi(CRenderTarget*) { return false; }
+bool hud_gi_active() { return false; }
+bool rain_exposure(CRenderTarget*) { return false; }
+bool rain_active() { return false; }
+bool patch_rain_shader(LPCSTR, LPCSTR, u32, xr_string&) { return false; }
+bool patch_particle_shader(LPCSTR, LPCSTR, u32, xr_string&) { return false; }
+void part_lights(CRenderTarget*) {}
+bool part_lights_active() { return false; }
+void particle_frame_constants(Fvector4& v0, Fvector4& v1, Fvector4& v2, Fvector4& v3, Fvector4& v4, Fvector4& v5, Fvector4& v6)
+{
+	v0.set(0, 0, 0, 0); v1.set(0, 0, 0, 0); v2.set(0, 1, 0, 0); v3.set(0, 0, 0, 0);
+	v4.set(0, 0, 0, 0); v5.set(0, 0, 0, 0); v6.set(0, 0, 0, 0);
+}
 void water_reset() {}
 bool water_begin(CRenderTarget*) { return false; }
 bool water_trace(CRenderTarget*) { return false; }
 Fvector4 water_constants() { Fvector4 c; c.set(0.f, 1.f, 2.f, 0.f); return c; }
 bool patch_water_shader(LPCSTR, LPCSTR, u32, xr_string&) { return false; }
 bool patch_light_shader(LPCSTR, LPCSTR, u32, xr_string&) { return false; }
-void light_shadows(xr_vector<light*>&, u32, u32) {}
+void light_shadows(xr_vector<light*>&, const xr_vector<light*>&, const xr_vector<light*>&) {}
 bool light_trace(light*) { return false; }
 bool light_skip_smap(light*) { return false; }
 bool fog_light_replaced(light*) { return false; }
@@ -12233,6 +15592,8 @@ void level_unload() {}
 void rebuild() {}
 void reload_shaders() {}
 void stats() {}
+void mat_dump() {}
+void mat_reload() {}
 void release() {}
 }
 

@@ -1,5 +1,8 @@
 #include "StdAfx.h"
 #include "../xrRender/light.h"
+#ifdef USE_DX12
+#include "r4_rtx.h"
+#endif
 
 /*
 	LV:
@@ -22,6 +25,13 @@ IC bool pred_LI(const light_indirect& A, const light_indirect& B)
 void light::gi_generate()
 {
 	indirect.clear();
+#ifdef USE_DX12
+	if (ps_rtx_legacy_gate && rtx::gi_will_run())
+	{
+		indirect_photons = 0;
+		return;
+	}
+#endif
 	indirect_photons = ps_r2_ls_flags.test(R2FLAG_GI) ? ps_r2_GI_photons : 0;
 
 	CRandom random;

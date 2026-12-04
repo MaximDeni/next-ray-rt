@@ -113,6 +113,13 @@ ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cd
 	return pVisual->shader->E[id]._get();
 }
 
+#ifdef USE_DX12
+static class cl_rtx_mat : public R_constant_setup
+{
+	void setup(R_constant* C) override { RCache.set_c(C, rtx::material_constants()); }
+} binder_rtx_mat;
+#endif
+
 static class cl_parallax : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
@@ -538,6 +545,9 @@ void CRender::create()
 
 	// constants
 	CResourceManager* RM = dxRenderDeviceRender::Instance().Resources;
+	#ifdef USE_DX12
+	RM->RegisterConstantSetup("rtx_mat", &binder_rtx_mat);
+#endif
 	RM->RegisterConstantSetup("parallax", &binder_parallax);
 	RM->RegisterConstantSetup("water_intensity", &binder_water_intensity);
 	RM->RegisterConstantSetup("sun_shafts_intensity", &binder_sun_shafts_intensity);
@@ -1770,13 +1780,16 @@ public:
 #ifdef USE_DX12
 		// RTX: the sun passes' shadow read goes through the ray traced mask, combine_1 through DDGI (r4_rtx)
 		xr_string rtx_patched;
-		if (rtx::patch_sun_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
+		if (rtx::patch_material_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
+		    rtx::patch_sun_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
 		    rtx::patch_sun_vol_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
 		    rtx::patch_fog_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
 		    rtx::patch_lmodel_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
 		    rtx::patch_light_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
 		    rtx::patch_combine_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
-		    rtx::patch_water_shader(pFileName, (LPCSTR)data, size, rtx_patched))
+		    rtx::patch_water_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
+		    rtx::patch_rain_shader(pFileName, (LPCSTR)data, size, rtx_patched) ||
+		    rtx::patch_particle_shader(pFileName, (LPCSTR)data, size, rtx_patched))
 		{
 			xr_free(data);
 			size = u32(rtx_patched.size());
@@ -1830,6 +1843,11 @@ static LPCSTR shader_cache_suffix()
 			crc = crc32(&size, sizeof(size), crc);
 			crc = crc32(&time, sizeof(time), crc);
 		}
+#ifdef USE_DX12
+		// RTX: the engine's shader patches (r4_rtx) are part of the source too
+		const LPCSTR stamp = rtx::shader_patch_stamp();
+		crc = crc32(stamp, u32(xr_strlen(stamp)), crc);
+#endif
 		xr_sprintf(suffix, "_%08x", crc);
 		Msg("* Shader sources: %u files, cache fingerprint %s", u32(files.size()), suffix + 1);
 	}
@@ -2437,7 +2455,7 @@ HRESULT CRender::shader_compile(
 	defines[def_it].Name = "RTX_PATCH";
 	defines[def_it].Definition = "1";
 	def_it++;
-	sh_name[len] = 'r';
+	sh_name[len] = 't'; // RTX: shared material in direct lighting
 	++len;
 	// RTX: the local lights' passes (accum_base.ps) read the ray traced shadow masks, a revision letter of the patch
 	if (!strncmp(name, "accum_spot", 10) || !strncmp(name, "accum_omni", 10))
@@ -2473,6 +2491,12 @@ HRESULT CRender::shader_compile(
 	if (!strncmp(name, "combine_1", 9))
 	{
 		sh_name[len] = 'z'; // RTX: rt_gi_flora_shade, rt_gi_contrast;: own fog density, GAMMA skyblend kept;: flat fill off on valid per-pixel GI
+		++len;
+	}
+	// RTX: forward alpha-blend particles and rain streaks
+	if (!strncmp(name, "particle", 8) || !strncmp(name, "effects_rain", 12))
+	{
+		sh_name[len] = 'd';
 		++len;
 	}
 #endif

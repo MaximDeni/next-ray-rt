@@ -89,6 +89,7 @@ BOOL CFlashlight::net_Spawn(CSE_Abstract* DC)
 	light_omni->set_shadow(false);
 
 	light_render->set_is_playerlight(true); // SSS23: Is a player light
+	light_omni->set_is_playerlight(true);
 
 	return TRUE;
 }

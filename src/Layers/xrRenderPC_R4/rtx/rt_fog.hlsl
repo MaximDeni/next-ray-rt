@@ -174,7 +174,8 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex)
 		}
 		const float ds_local = d1 - d0;
 		// RTX: extinction is weather + fixed weak haze, independent of light count, colour and switches.
-		const float tau = -log(max(1.f - alpha, 1e-4f)) + kFogClearAirSigma * ds_local;
+		// RTX: + rt_fog_haze (g_ssfx_fog.y, 1/m): clear-air aerial perspective the light weathers lacked
+		const float tau = -log(max(1.f - alpha, 1e-4f)) + (kFogClearAirSigma + max(g_ssfx_fog.y, 0.0f)) * ds_local;
 		if(fog_debug()>=4u && fog_debug()<=6u) local.rgb*=tau/max(ds_local,1e-6f);
 		float3 q=light*tau*kFogScatteringAlbedo+local.rgb*ds_local;
 		float4 integrated=fog_append(float4(scat,trans),tau/max(ds_local,1e-6f),q/max(ds_local,1e-6f),ds_local);

@@ -59,6 +59,8 @@ void main(uint3 id : SV_DispatchThreadID)
 		hit_sum += t;
 		if (!front && (hs.flags & kGeomTwoSided) == 0u)
 			continue; // the back of a one-sided wall: no light from it
+		if ((g_light_grid_active & 12u) == 12u && any(hs.emission > 0.0f) && rt_is_active_area_emitter(hs.hit_inst, hs.hit_geom))
+			hs.emission = 0.0f; // ReSTIR DI already samples this emissive directly as an area light
 		const float3 hp = pos + dir * t + hs.normal * 0.01f;
 		{
 			const float lum = dot(hs.albedo, float3(0.2126f, 0.7152f, 0.0722f));

@@ -999,6 +999,20 @@ public:
 	}
 };
 
+// RTX: show the ImGui overlay and give it the mouse and keyboard (re-captured on top of the input stack): a
+// script opening a window from a key press got the overlay drawn while the input stayed with the actor
+class CCC_EditorInput : public IConsole_Command
+{
+public:
+	CCC_EditorInput(pcstr name) : IConsole_Command(name) { bEmptyArgsHandled = true; }
+	void Execute(pcstr args) override
+	{
+		Device.imgui().Show(true);
+		Device.imgui().EnableInput(false);
+		Device.imgui().EnableInput(true);
+	}
+};
+
 ENGINE_API float psHUD_FOV_def = 0.45f;
 ENGINE_API float psHUD_FOV = psHUD_FOV_def;
 
@@ -1292,6 +1306,7 @@ void CCC_Register()
 	CMD4(CCC_Float, "scope_fog_sharp", &scope_fog_sharp, 0, 1000);
 	CMD2(CCC_Integer, "scope_2dtexactive", &scope_2dtexactive);
 	CMD1(CCC_Editor, "rs_editor");
+	CMD1(CCC_EditorInput, "rs_editor_input"); // RTX
 #ifdef DEBUG
     extern BOOL debug_destroy;
     CMD4(CCC_Integer, "debug_destroy", &debug_destroy, FALSE, TRUE);

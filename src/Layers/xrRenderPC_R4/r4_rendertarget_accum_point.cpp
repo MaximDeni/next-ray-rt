@@ -1,4 +1,7 @@
 #include "stdafx.h"
+#ifdef USE_DX12
+#include "r4_rtx.h"
+#endif
 
 void CRenderTarget::accum_point(light* L)
 {
@@ -99,6 +102,13 @@ void CRenderTarget::accum_point(light* L)
 		RCache.set_c("Ldynamic_pos", L_pos.x, L_pos.y, L_pos.z, 1 / (L_R * L_R));
 		RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
 		RCache.set_c("m_texgen", m_Texgen);
+#ifdef USE_DX12
+		{
+			// RTX: read shared ray traced shadow mask when light_trace ran for this unshadowed point light
+			const bool rtx_mask = ps_rtx_lights_unshadowed != 0 && rtx::light_mask(L);
+			RCache.set_c("rtx_light", rtx_mask ? 1.f : 0.f, 0.f, 0.f, 0.f);
+		}
+#endif
 
 		if (!Device.m_SecondViewport.IsSVPFrame())
 			RCache.set_c("sss_id", L->sss_id);

@@ -132,7 +132,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
 						phud = (mv_tex[pxy].z > 0.5f);
 					}
 					const float pg = saturate(albedo_tex[pxy].a);
-					const RTReflSurf ps = rt_eval_refl_surf(pg, pgb.w, phud, g_world_smooth, g_wpn_smooth);
+					const RTReflSurf ps = rt_screen_refl_surf(pxy, pg, pgb.w, phud, g_world_smooth, g_wpn_smooth);
 					if (ps.skip)
 						continue;
 					const float score = (1.5f - ps.rough) + (ps.is_hud ? 0.5f : 0.0f);
@@ -160,7 +160,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
 		surf_m.is_hud = mv_hud;
 		surf_m.skip = true;
 		if (depth > 0.01f && depth <= g_max_dist)
-			surf_m = rt_eval_refl_surf(gloss, gb.w, mv_hud, g_world_smooth, g_wpn_smooth);
+			surf_m = rt_screen_refl_surf(src_xy, gloss, gb.w, mv_hud, g_world_smooth, g_wpn_smooth);
 
 		const bool is_hud = surf_m.is_hud;
 		const bool user_disabled = is_hud ? ((g_skip_flags & 2u) != 0u) : ((g_skip_flags & 1u) != 0u);
@@ -265,6 +265,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
 				else
 					hdr = float3(0.12f, 0.12f, 0.12f) * rt_sky_irradiance(n_gb, true) * 1.8f;
 
+				if (g_mat_refl_debug == 5u) hdr = has_mat ? rt_hit_material(surf).rough.xxx : float3(1,0,1);
 				if (any(isnan(hdr)) || any(isinf(hdr)))
 					hdr = 0.0f;
 				g_out[id.xy] = float4(max(hdr, 0.0f), max(hit_t, 0.02f));

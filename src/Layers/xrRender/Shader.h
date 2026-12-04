@@ -119,6 +119,7 @@ struct ECORE_API SPass : public xr_resource_flagged
 
 	ref_texture_list T;
 	ref_constant_list C;
+	u8 rtx_particle_class = 0; // RTX: 0 = non-receiver, 1 = alpha-blend particle receiver, 2 = rain streak receiver
 #ifdef _EDITOR
 	ref_matrix_list						M;
 #endif
