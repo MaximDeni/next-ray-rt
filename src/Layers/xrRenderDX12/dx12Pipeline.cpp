@@ -543,6 +543,60 @@ static bool LinkVertexOutputs(const std::vector<u8>& vs, const std::vector<u8>& 
 	if (!osgn || !isgn || !shex || !ReadSignature(*osgn, outputs) || !ReadSignature(*isgn, inputs))
 		return false;
 
+	// D3D11 links by register: an output on the register an input reads, alone there on both sides, with the input's
+	// components and type, is that input whatever its semantic (3DSS's reflex reticle: models_reflex_reticle.vs writes
+	// TEXCOORD2..4 to o3..o5, its pixel shaders read TEXCOORD3..5 from v3..v5). Such outputs take the input's semantic;
+	// another output left with one of those semantics gets a name no shader reads. The rest links by semantic below
+	bool renamed = false;
+	{
+		std::vector<std::pair<SigElement*, const SigElement*>> renames;
+		for (const SigElement& in : inputs)
+		{
+			if (in.system_value != 0)
+				continue;
+			SigElement* at = nullptr;
+			u32 outputs_at = 0, inputs_at = 0;
+			for (SigElement& o : outputs)
+				if (o.reg == in.reg)
+				{
+					at = &o;
+					++outputs_at;
+				}
+			for (const SigElement& other : inputs)
+				inputs_at += other.reg == in.reg;
+			if (outputs_at != 1 || inputs_at != 1 || at->system_value != 0 || (in.mask & ~at->mask) ||
+			    at->component_type != in.component_type)
+				continue;
+			if (at->index == in.index && !_stricmp(at->name.c_str(), in.name.c_str()))
+				continue;
+			renames.push_back({ at, &in });
+		}
+		u32 unlinked = 0;
+		for (SigElement& o : outputs)
+		{
+			bool is_renamed = false;
+			for (const auto& r : renames)
+				is_renamed |= r.first == &o;
+			if (is_renamed)
+				continue;
+			for (const auto& r : renames)
+				if (o.index == r.second->index && !_stricmp(o.name.c_str(), r.second->name.c_str()))
+				{
+					o.name = "NEXTRAY_UNLINKED";
+					o.index = unlinked++;
+					break;
+				}
+		}
+		for (const auto& r : renames)
+		{
+			why.append(make_string(" o%u %s%u renamed %s%u", r.first->reg, r.first->name.c_str(), r.first->index,
+			                       r.second->name.c_str(), r.second->index).c_str());
+			r.first->name = r.second->name;
+			r.first->index = r.second->index;
+			renamed = true;
+		}
+	}
+
 	// Output registers move onto the registers the pixel shader reads them from (deffer_model_flat.vs writes
 	// SV_Position to o6, models_scope_zwrite.ps reads it from v0); registers in the way of an input, holding outputs the
 	// pixel shader doesn't read (models_selflight.vs writes only SV_Position, on the register accum_emissive.ps reads
@@ -635,7 +689,7 @@ static bool LinkVertexOutputs(const std::vector<u8>& vs, const std::vector<u8>& 
 		why.append(make_string(" %s%u.%s%s%s%s", in.name.c_str(), in.index, (missing & 1) ? "x" : "", (missing & 2) ? "y" : "",
 		                       (missing & 4) ? "z" : "", (missing & 8) ? "w" : "").c_str());
 	}
-	if (fixes.empty() && moves.empty())
+	if (fixes.empty() && moves.empty() && !renamed)
 		return false;
 	std::stable_sort(outputs.begin(), outputs.end(), [](const SigElement& a, const SigElement& b) {
 		return a.reg != b.reg ? a.reg < b.reg : (a.mask & -a.mask) < (b.mask & -b.mask);

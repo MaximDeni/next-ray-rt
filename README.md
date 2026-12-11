@@ -5,8 +5,8 @@ into the DX12 renderer of the [neXt-Ray engine](https://github.com/Ozicom23/next
 game (and of GAMMA's shader mods: Screen Space Shaders, Atmospherics) stays as it is; ray traced passes replace the
 effects that screen-space and shadow-map techniques can't do well.
 
-> **Version:** `rt-0.4.0`, based on neXt-Ray 0.2.2 ([changelog](CHANGELOG.md)). The game log and crash reports show it
-> (`neXt-Ray RT 0.4.0 (based on neXt-Ray 0.2.2)`).
+> **Version:** `rt-0.4.1`, based on neXt-Ray 0.2.2 ([changelog](CHANGELOG.md)). The game log and crash reports show it
+> (`neXt-Ray RT 0.4.1 (based on neXt-Ray 0.2.2)`).
 >
 > **Status: work in progress.** No binary release yet. Expect visual issues and changing defaults. RT is on by default on GPUs with
 > DXR 1.1 (`rt_enable 0` turns it off). Only the DX12 exe (`AnomalyDX12AVX.exe`) has it.

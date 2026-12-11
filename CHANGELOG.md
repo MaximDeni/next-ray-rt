@@ -3,6 +3,14 @@
 neXt-Ray RT has its own version (`rt-X.Y.Z` tags); every release also names the neXt-Ray version it is based on and the
 modpack it was tested with. 0.x: work in progress, settings and defaults may change between versions.
 
+## rt-0.4.1 — based on neXt-Ray 0.2.2, tested on G.A.M.M.A. 0.9.5
+
+Two fixes from neXt-Ray.
+
+- DX12: the 3DSS reflex sight reticle was invisible; vertex shader outputs now link to pixel shader inputs by
+  register, as on DX11.
+- A script error about 10 s after loading a save with 3DSS disabled.
+
 ## rt-0.4.0 — based on neXt-Ray 0.2.2, tested on G.A.M.M.A. 0.9.5
 
 Surface materials (roughness and metal) for RT, ReSTIR direct lighting from lamps and glowing surfaces, RT-lit smoke,
